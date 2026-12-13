@@ -1,0 +1,54 @@
+import {
+  Controller, Get, Post, Patch, Param, Body, Query, UseGuards,
+} from '@nestjs/common';
+import { BillingService, CreateBillInput } from './billing.service';
+import { JwtAuthGuard, RolesGuard, Roles, CurrentUser } from '../auth/guards';
+import type { JwtPayload } from '../auth/auth.service';
+
+@Controller('api/bills')
+@UseGuards(JwtAuthGuard)
+export class BillingController {
+  constructor(private readonly billing: BillingService) {}
+
+  @Get()
+  list(@Query('limit') limit?: string, @Query('tableId') tableId?: string) {
+    return this.billing.listBills(limit ? parseInt(limit, 10) : 50, tableId);
+  }
+
+  @Get(':id')
+  get(@Param('id') id: string) {
+    return this.billing.getBill(id);
+  }
+
+  @Post()
+  @UseGuards(RolesGuard) @Roles('admin', 'cashier')
+  create(@Body() body: Omit<CreateBillInput, 'createdByUserId'>, @CurrentUser() user: JwtPayload) {
+    return this.billing.createBill({ ...body, createdByUserId: user.sub });
+  }
+
+  @Post(':id/void')
+  @UseGuards(RolesGuard) @Roles('admin', 'cashier')
+  void(
+    @Param('id') id: string,
+    @Body() body: { reason: string },
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.billing.voidBill(id, body.reason, user.sub);
+  }
+
+  @Post(':id/reissue')
+  @UseGuards(RolesGuard) @Roles('admin', 'cashier')
+  reissue(
+    @Param('id') id: string,
+    @Body() body: { reason: string },
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.billing.reissueBillSimple(id, body.reason, user.sub);
+  }
+
+  @Post(':id/print')
+  @UseGuards(RolesGuard) @Roles('admin', 'cashier')
+  print(@Param('id') id: string, @Query('reprint') reprint?: string) {
+    return this.billing.printBill(id, reprint === 'true');
+  }
+}

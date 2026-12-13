@@ -1,0 +1,99 @@
+/**
+ * Domain events – the ONLY cross-module communication channel.
+ * Server emits these via the EventBus; modules subscribe, never call each other directly.
+ */
+
+import type { UUID } from '../types';
+
+// ─── Event names (string union) ───────────────────────────────────────────────
+
+export type DomainEventName =
+  | 'order.placed'
+  | 'order.item_added'
+  | 'order.item_cancelled'
+  | 'order.completed'
+  | 'order.cancelled'
+  | 'kot.created'
+  | 'print_job.queued'
+  | 'print_job.done'
+  | 'print_job.failed'
+  | 'bill.created'
+  | 'bill.finalized'
+  | 'bill.voided'
+  | 'payment.created'
+  | 'payment.confirmed'
+  | 'table.status_changed'
+  | 'menu.item_updated'
+  | 'whatsapp.send_requested'
+  | 'whatsapp.sent'
+  | 'whatsapp.failed';
+
+// ─── Typed payloads ───────────────────────────────────────────────────────────
+
+export interface OrderPlacedPayload {
+  orderId: UUID;
+  tableId: UUID | null;
+  orderType: 'dine_in' | 'takeaway';
+  waiterUserId: UUID;
+}
+
+export interface OrderItemAddedPayload {
+  orderId: UUID;
+  orderItemIds: UUID[];
+}
+
+export interface OrderItemCancelledPayload {
+  orderId: UUID;
+  orderItemIds: UUID[];
+}
+
+export interface KotCreatedPayload {
+  kotId: UUID;
+  orderId: UUID;
+  isCancel: boolean;
+  printJobId: UUID;
+}
+
+export interface PrintJobQueuedPayload {
+  printJobId: UUID;
+  type: 'kot' | 'bill' | 'test';
+  referenceId: UUID;
+}
+
+export interface BillFinalizedPayload {
+  billId: UUID;
+  orderId: UUID | null;
+  tableId: UUID | null;
+  grandTotal: number;
+}
+
+export interface PaymentConfirmedPayload {
+  paymentId: UUID;
+  billId: UUID;
+  method: string;
+  amount: number;
+  confirmedBy: UUID;
+}
+
+export interface TableStatusChangedPayload {
+  tableId: UUID;
+  oldStatus: string;
+  newStatus: string;
+  currentOrderId: UUID | null;
+}
+
+export interface WhatsappSendRequestedPayload {
+  queueItemId: UUID;
+  billId: UUID;
+  mobile: string;
+  type: 'bill' | 'receipt';
+}
+
+// ─── Generic envelope ────────────────────────────────────────────────────────
+
+export interface DomainEvent<T = unknown> {
+  name: DomainEventName;
+  deviceId: string;
+  occurredAt: string; // ISO-8601 UTC
+  payload: T;
+}

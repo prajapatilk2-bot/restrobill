@@ -1,0 +1,83 @@
+import {
+  Controller,
+  Post,
+  Get,
+  Patch,
+  Delete,
+  Body,
+  Param,
+  HttpCode,
+  UseGuards,
+} from '@nestjs/common';
+import { AuthService } from './auth.service';
+import { JwtAuthGuard, RolesGuard, Roles, CurrentUser } from './guards';
+import type { JwtPayload } from './auth.service';
+import type { UserRole } from '@restrobill/shared';
+import { IsString, MinLength, MaxLength, IsIn } from 'class-validator';
+
+class LoginDto {
+  @IsString() userId!: string;
+  @IsString() @MinLength(4) @MaxLength(8) pin!: string;
+}
+
+class CreateUserDto {
+  @IsString() @MinLength(2) name!: string;
+  @IsIn(['admin', 'cashier', 'waiter']) role!: UserRole;
+  @IsString() @MinLength(4) @MaxLength(8) pin!: string;
+}
+
+class UpdatePinDto {
+  @IsString() @MinLength(4) @MaxLength(8) newPin!: string;
+}
+
+@Controller('api/auth')
+export class AuthController {
+  constructor(private readonly auth: AuthService) {}
+
+  @Post('login')
+  @HttpCode(200)
+  login(@Body() dto: LoginDto) {
+    return this.auth.login(dto.userId, dto.pin);
+  }
+
+  @Get('me')
+  @UseGuards(JwtAuthGuard)
+  me(@CurrentUser() user: JwtPayload) {
+    return this.auth.getUser(user.sub);
+  }
+
+  @Get('users')
+  listUsers() {
+    // Public – used by login screen to show name list; no sensitive data returned
+    return this.auth.listUsers();
+  }
+
+  @Get('users/admin')
+  @UseGuards(RolesGuard)
+  @Roles('admin')
+  listUsersAdmin() {
+    return this.auth.listUsers();
+  }
+
+  @Post('users')
+  @UseGuards(RolesGuard)
+  @Roles('admin')
+  createUser(@Body() dto: CreateUserDto) {
+    return this.auth.createUser(dto.name, dto.role, dto.pin);
+  }
+
+  @Patch('users/:id/pin')
+  @UseGuards(RolesGuard)
+  @Roles('admin')
+  updatePin(@Param('id') id: string, @Body() dto: UpdatePinDto) {
+    return this.auth.updatePin(id, dto.newPin);
+  }
+
+  @Delete('users/:id')
+  @UseGuards(RolesGuard)
+  @Roles('admin')
+  deactivateUser(@Param('id') id: string) {
+    this.auth.deactivateUser(id);
+    return { ok: true };
+  }
+}
