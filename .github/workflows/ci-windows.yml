@@ -30,11 +30,10 @@ jobs:
         run: |
           $data = "${{ github.workspace }}\data"
           New-Item -ItemType Directory -Force -Path $data | Out-Null
-          @"
-DATA_DIR=$data
-PORT=3000
-JWT_SECRET=ci-test-secret-not-for-production
-"@ | Set-Content "${{ github.workspace }}\.env"
+          $envFile = "${{ github.workspace }}\.env"
+          "DATA_DIR=$data"                              | Set-Content $envFile
+          "PORT=3000"                                   | Add-Content $envFile
+          "JWT_SECRET=ci-test-secret-not-for-production" | Add-Content $envFile
 
       - name: Run windows-setup.bat (install deps, build, install + start service)
         shell: cmd
