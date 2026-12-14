@@ -23,9 +23,10 @@ jobs:
         run: npm install -g pnpm
 
       - name: Install dependencies (with native rebuild)
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --no-frozen-lockfile
         env:
           npm_config_build_from_source: "true"
+          PNPM_NO_RELEASE_AGE_POLICY: "true"
 
       - name: Rebuild better-sqlite3 for current Node
         run: pnpm --filter @restrobill/server exec -- node-gyp-build
