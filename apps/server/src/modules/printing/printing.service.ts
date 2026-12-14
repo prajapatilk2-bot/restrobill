@@ -174,8 +174,18 @@ export class PrintingService {
     const printerName = s.printerName?.trim();
     if (!printerName) {
       throw new Error(
-        'USB printer name not set. Go to Settings and enter the Windows printer name ' +
-        '(as shown in Control Panel > Devices and Printers, e.g. "EPSON TM-T82").',
+        'USB printer name not set. Go to Admin > Settings > Printer and enter the ' +
+        'Windows shared-printer UNC path (e.g. \\\\localhost\\EpsonReceipt) or port (COM1 / LPT1).',
+      );
+    }
+    // Guard against a plain name (no backslash, not a port) which would make
+    // "copy /b" silently create a file and report success without printing anything.
+    const isUncPath = printerName.startsWith('\\\\');
+    const isPort = /^(COM|LPT)\d+$/i.test(printerName);
+    if (!isUncPath && !isPort) {
+      throw new Error(
+        `USB printer name "${printerName}" looks like a plain filename. ` +
+        'Use a UNC path (\\\\server\\share) or a port (COM1 / LPT1) to avoid creating a stray file.',
       );
     }
 

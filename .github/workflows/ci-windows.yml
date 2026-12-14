@@ -22,60 +22,68 @@ jobs:
       - name: Install pnpm
         run: npm install -g pnpm@10.28.0
 
-      - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+      - name: Install NSSM (Windows service manager)
+        run: choco install nssm -y --no-progress
+
+      - name: Pre-create .env for CI
+        shell: pwsh
+        run: |
+          $data = "${{ github.workspace }}\data"
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+          @"
+DATA_DIR=$data
+PORT=3000
+JWT_SECRET=ci-test-secret-not-for-production
+"@ | Set-Content "${{ github.workspace }}\.env"
+
+      - name: Run windows-setup.bat (install deps, build, install + start service)
+        shell: cmd
+        run: |
+          set RESTROBILL_CI_MODE=1
+          call "${{ github.workspace }}\scripts\windows-setup.bat"
         env:
           PNPM_NO_RELEASE_AGE_POLICY: "true"
 
-      - name: Rebuild better-sqlite3 for current Node
-        run: node-gyp-build
-        working-directory: ${{ github.workspace }}\node_modules\.pnpm\better-sqlite3@11.10.0\node_modules\better-sqlite3
-        continue-on-error: true
-
-      - name: Build shared package
-        run: pnpm --filter @restrobill/shared build
-
-      - name: Build web
-        run: pnpm --filter @restrobill/web build
-
-      - name: Build server
-        run: pnpm --filter @restrobill/server build
-
-      - name: Smoke test – start server and check /api/status
+      - name: Smoke test – /api/status and login
         shell: pwsh
         run: |
-          $env:DATA_DIR = "${{ github.workspace }}\data"
-          $env:JWT_SECRET = "ci-test-secret-not-for-production"
-          $env:PORT = "3001"
-          New-Item -ItemType Directory -Force -Path $env:DATA_DIR | Out-Null
-
-          $proc = Start-Process node `
-            -ArgumentList "${{ github.workspace }}\apps\server\dist\main.js" `
-            -NoNewWindow -PassThru `
-            -RedirectStandardOutput "${{ github.workspace }}\server.log" `
-            -RedirectStandardError  "${{ github.workspace }}\server-err.log"
-
-          Write-Host "Server PID: $($proc.Id)"
-
-          # Wait up to 90 s for /api/status to return 200
+          # Wait up to 90 s for the NSSM service to respond
           $ok = $false
           for ($i = 0; $i -lt 90; $i++) {
             Start-Sleep 1
             try {
-              $r = Invoke-WebRequest -Uri "http://127.0.0.1:3001/api/status" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+              $r = Invoke-WebRequest -Uri "http://127.0.0.1:3000/api/status" `
+                -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
               if ($r.StatusCode -eq 200) { $ok = $true; break }
             } catch { }
           }
 
-          $proc.Kill()
-
           if (-not $ok) {
-            Write-Host "=== server.log ==="
-            Get-Content "${{ github.workspace }}\server.log"
-            Write-Host "=== server-err.log ==="
-            Get-Content "${{ github.workspace }}\server-err.log"
-            Write-Error "Server did not respond to /api/status within 30s"
+            Write-Host "=== service stdout ==="
+            Get-Content "${{ github.workspace }}\logs\restrobill.log" -ErrorAction SilentlyContinue
+            Write-Host "=== service stderr ==="
+            Get-Content "${{ github.workspace }}\logs\restrobill-error.log" -ErrorAction SilentlyContinue
+            Write-Error "Server did not respond to /api/status within 90s"
             exit 1
           }
+          Write-Host "Status check PASSED"
 
-          Write-Host "Smoke test PASSED – /api/status returned 200"
+          # List users, then log in with the default admin (PIN 0000)
+          $users = (Invoke-WebRequest -Uri "http://127.0.0.1:3000/api/auth/users" `
+            -UseBasicParsing -ErrorAction Stop).Content | ConvertFrom-Json
+          $admin = $users | Where-Object { $_.role -eq 'admin' } | Select-Object -First 1
+          if (-not $admin) { Write-Error "No admin user found in /api/auth/users"; exit 1 }
+
+          $body = "{`"userId`":`"$($admin.id)`",`"pin`":`"0000`"}"
+          $r2 = Invoke-WebRequest -Uri "http://127.0.0.1:3000/api/auth/login" `
+            -Method POST -Body $body -ContentType "application/json" `
+            -UseBasicParsing -ErrorAction Stop
+          $json = $r2.Content | ConvertFrom-Json
+          if (-not $json.token) {
+            Write-Error "Login response missing token: $($r2.Content)"
+            exit 1
+          }
+          Write-Host "Login PASSED – received JWT token"
+
+          nssm stop RestroBill
+          Write-Host "Smoke test PASSED"
