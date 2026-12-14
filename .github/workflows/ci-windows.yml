@@ -47,6 +47,9 @@ JWT_SECRET=ci-test-secret-not-for-production
       - name: Smoke test – /api/status and login
         shell: pwsh
         run: |
+          # Show service status before we start waiting
+          nssm status RestroBill
+
           # Wait up to 90 s for the NSSM service to respond
           $ok = $false
           for ($i = 0; $i -lt 90; $i++) {
@@ -59,6 +62,8 @@ JWT_SECRET=ci-test-secret-not-for-production
           }
 
           if (-not $ok) {
+            Write-Host "=== nssm status ==="
+            nssm status RestroBill
             Write-Host "=== service stdout ==="
             Get-Content "${{ github.workspace }}\logs\restrobill.log" -ErrorAction SilentlyContinue
             Write-Host "=== service stderr ==="
