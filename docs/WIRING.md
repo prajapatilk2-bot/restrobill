@@ -28,14 +28,11 @@
                  └──────┬──────┘
                         │ orderId used by
                         ▼
-                 ┌─────────────┐
-                 │BillingModule│  createBill → @restrobill/shared pricing
-                 └──────┬──────┘
-                        │ billId used by
-                        ▼
-                 ┌──────────────┐
-                 │PaymentsModule│  confirm → WhatsappModule
-                 └──────────────┘
+                 ┌─────────────────────────────────────────┐
+                 │BillingModule│  createBill → @restrobill/shared │
+                 │             │  addPayment/confirmPayment (built-in) │
+                 └──────┬──────────────────────────────────────────┘
+                        │ payment.confirmed → WhatsappModule
 ```
 
 ## Domain Events
@@ -43,12 +40,12 @@
 | Event | Emitted by | Listeners |
 |---|---|---|
 | `order.placed` | OrdersService | KotService (print KOT), RealtimeGateway |
-| `order.items_added` | OrdersService | KotService (print additional KOT), Realtime |
-| `order.items_cancelled` | OrdersService | KotService (print cancel KOT), Realtime |
+| `order.item_added` | OrdersService | KotService (print additional KOT), Realtime |
+| `order.item_cancelled` | OrdersService | KotService (print cancel KOT), Realtime |
 | `order.completed` | OrdersService | TablesService (set cleaning), Realtime |
 | `bill.finalized` | BillingService | Realtime |
 | `bill.voided` | BillingService | Realtime |
-| `payment.confirmed` | PaymentsService | WhatsappService (send receipt), Realtime |
+| `payment.confirmed` | BillingService | WhatsappService (send receipt), Realtime |
 | `table.status_changed` | TablesService | Realtime |
 
 ## Outbox Pattern
