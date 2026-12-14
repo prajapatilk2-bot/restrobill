@@ -13,6 +13,7 @@ import MenuPage from './pages/Menu';
 import UsersPage from './pages/Users';
 import SettingsPage from './pages/Settings';
 import TablesPage from './pages/Tables';
+import WhatsAppPage from './pages/WhatsApp';
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5000 } } });
 
@@ -24,6 +25,7 @@ function Layout() {
     { to: '/admin/tables',    label: '🪑 Tables' },
     { to: '/admin/users',     label: '👤 Staff' },
     { to: '/admin/settings',  label: '⚙️ Settings' },
+    { to: '/admin/whatsapp',  label: '💬 WhatsApp' },
   ];
   return (
     <div className="flex h-screen bg-gray-50">
@@ -53,7 +55,8 @@ function Layout() {
           <Route path="menu"      element={<MenuPage />} />
           <Route path="tables"    element={<TablesPage />} />
           <Route path="users"     element={<UsersPage />} />
-          <Route path="settings"  element={<SettingsPage />} />
+          <Route path="settings"   element={<SettingsPage />} />
+          <Route path="whatsapp"  element={<WhatsAppPage />} />
           <Route path="*"         element={<Navigate to="dashboard" replace />} />
         </Routes>
       </main>

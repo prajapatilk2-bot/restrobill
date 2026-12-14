@@ -12,6 +12,13 @@ export class WhatsappController {
     return { connected: this.wa.isConnected };
   }
 
+  @Post('disconnect')
+  @UseGuards(RolesGuard) @Roles('admin')
+  async disconnect() {
+    await this.wa.disconnect();
+    return { disconnected: true };
+  }
+
   @Get('qr')
   @UseGuards(RolesGuard) @Roles('admin')
   async qr() {

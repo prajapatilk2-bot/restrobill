@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import {
   tables as tablesApi, orders as ordersApi, billing as billingApi,
-  payments as paymentsApi, rupeesDisplay,
+  payments as paymentsApi, whatsapp as waApi, rupeesDisplay,
 } from '../../lib/api';
 import { Button, Badge, Spinner, Modal, Input } from '../../components';
 import { wsClient } from '../../lib/ws';
@@ -193,9 +193,18 @@ function BillingPanel({
   onVoid: (id: string) => void;
   isCreating: boolean;
 }) {
+  const [waPhone, setWaPhone] = useState('');
   const hasOrders = orders.some((o) => o.status !== 'cancelled');
 
+  const sendWa = useMutation({
+    mutationFn: ({ billId, mobile }: { billId: string; mobile: string }) =>
+      waApi.send(billId, mobile, 'bill'),
+    onSuccess: () => toast.success('Bill queued for WhatsApp'),
+    onError: () => toast.error('WhatsApp send failed'),
+  });
+
   if (activeBill) {
+    const mobile = activeBill.customerMobile ?? waPhone;
     return (
       <div className="bg-white rounded-lg border p-4 space-y-3">
         <div className="flex items-center justify-between">
@@ -220,12 +229,33 @@ function BillingPanel({
           {activeBill.serviceChargeAmount > 0 && <div className="flex justify-between text-gray-500"><span>Service Charge</span><span>{rupeesDisplay(activeBill.serviceChargeAmount)}</span></div>}
           {activeBill.roundOff !== 0 && <div className="flex justify-between text-gray-400 text-xs"><span>Round-off</span><span>{rupeesDisplay(activeBill.roundOff)}</span></div>}
         </div>
-        <div className="flex gap-2">
-          <Button size="sm" variant="secondary" onClick={() => onPrint(activeBill.id)}>🖨️ Print</Button>
-          {activeBill.status !== 'void' && (
-            <Button size="sm" variant="danger" onClick={() => onVoid(activeBill.id)}>Void</Button>
-          )}
-        </div>
+        {activeBill.status === 'finalized' && (
+          <div className="border-t pt-2 space-y-2">
+            {!activeBill.customerMobile && (
+              <Input
+                placeholder="Customer mobile for WhatsApp (10 digits)"
+                value={waPhone}
+                onChange={(e) => setWaPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+              />
+            )}
+            <div className="flex gap-2">
+              <Button size="sm" variant="secondary" onClick={() => onPrint(activeBill.id)}>🖨️ Print</Button>
+              <Button
+                size="sm" variant="secondary"
+                disabled={mobile.length < 10 || sendWa.isPending}
+                onClick={() => sendWa.mutate({ billId: activeBill.id, mobile })}
+              >
+                {sendWa.isPending ? '…' : '💬 WhatsApp'}
+              </Button>
+              <Button size="sm" variant="danger" onClick={() => onVoid(activeBill.id)}>Void</Button>
+            </div>
+          </div>
+        )}
+        {activeBill.status === 'void' && (
+          <div className="flex gap-2 border-t pt-2">
+            <Button size="sm" variant="secondary" onClick={() => onPrint(activeBill.id)}>🖨️ Print</Button>
+          </div>
+        )}
       </div>
     );
   }

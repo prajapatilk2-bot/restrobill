@@ -57,6 +57,11 @@ export class WhatsappService implements OnModuleInit {
     return this.provider?.getQrDataUrl() ?? null;
   }
 
+  async disconnect(): Promise<void> {
+    await this.provider?.disconnect();
+    this.logger.log('WhatsApp disconnected by admin request');
+  }
+
   // ─── Queue a message ──────────────────────────────────────────────────────
 
   queueMessage(billId: string, mobile: string, type: 'bill' | 'receipt'): void {

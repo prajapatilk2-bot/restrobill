@@ -6,6 +6,7 @@
 import type {
   User, RestaurantSettings, RestaurantTable, MenuCategory, MenuItem,
   Order, Bill, Payment, KotTicket, PrintJob, SystemStatus, AuthLoginResponse,
+  WhatsAppQueueItem,
 } from '@restrobill/shared';
 
 const BASE = '/api';
@@ -196,8 +197,10 @@ export const statusApi = {
 export const whatsapp = {
   status: () => get<{ connected: boolean }>('/whatsapp/status'),
   qr: () => get<{ qrDataUrl: string | null }>('/whatsapp/qr'),
+  queue: (limit = 50) => get<WhatsAppQueueItem[]>(`/whatsapp/queue?limit=${limit}`),
   send: (billId: string, mobile: string, type: 'bill' | 'receipt') =>
     post('/whatsapp/send', { billId, mobile, type }),
+  disconnect: () => post<{ disconnected: boolean }>('/whatsapp/disconnect', {}),
 };
 
 // ─── Formatting helpers (paise → display) ─────────────────────────────────────
