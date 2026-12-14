@@ -6,12 +6,62 @@ import { Button, Modal, Badge, VegDot, Empty } from '../../components';
 import { rupeesDisplay } from '../../lib/api';
 import type { MenuItem } from '@restrobill/shared';
 
+const SAMPLE_CSV =
+  `category,name,price_rupees,is_veg,cgst_rate,sgst_rate,description\r\n` +
+  `Starters,Paneer Tikka,180,1,2.5,2.5,Grilled cottage cheese with spices\r\n` +
+  `Starters,Chicken 65,160,0,2.5,2.5,Spicy fried chicken\r\n` +
+  `Main Course,Dal Makhani,160,1,2.5,2.5,Creamy black lentils\r\n` +
+  `Main Course,Butter Chicken,240,0,2.5,2.5,Classic tomato gravy\r\n` +
+  `Beverages,Lassi,60,1,2.5,2.5,\r\n`;
+
+type CsvPreviewRow = {
+  row: number;
+  category: string;
+  name: string;
+  price_rupees: string;
+  is_veg: string;
+  cgst_rate: string;
+  sgst_rate: string;
+  description: string;
+  error?: string;
+};
+
+function parseCsvPreview(text: string): CsvPreviewRow[] {
+  const lines = text.trim().split(/\r?\n/);
+  if (!lines.length) return [];
+  const headers = lines[0].split(',').map((h) => h.trim().toLowerCase());
+  const required = ['category', 'name', 'price_rupees'];
+  return lines.slice(1).map((line, i) => {
+    const vals = line.split(',').map((v) => v.trim());
+    const obj: Record<string, string> = {};
+    headers.forEach((h, j) => { obj[h] = vals[j] ?? ''; });
+    const errors: string[] = [];
+    required.forEach((f) => { if (!obj[f]) errors.push(`missing ${f}`); });
+    if (obj['price_rupees'] && isNaN(parseFloat(obj['price_rupees']))) errors.push('invalid price');
+    return {
+      row: i + 2,
+      category: obj['category'] ?? '',
+      name: obj['name'] ?? '',
+      price_rupees: obj['price_rupees'] ?? '',
+      is_veg: obj['is_veg'] ?? '1',
+      cgst_rate: obj['cgst_rate'] ?? '2.5',
+      sgst_rate: obj['sgst_rate'] ?? '2.5',
+      description: obj['description'] ?? '',
+      error: errors.length ? errors.join('; ') : undefined,
+    };
+  }).filter((r) => r.name || r.category);
+}
+
 export default function MenuPage() {
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [creating, setCreating] = useState(false);
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
+  const [csvPreview, setCsvPreview] = useState<CsvPreviewRow[] | null>(null);
+  const [csvText, setCsvText] = useState('');
+  const [importErrors, setImportErrors] = useState<string[]>([]);
+  const [importing, setImporting] = useState(false);
 
   const { data: categories = [] } = useQuery({ queryKey: ['categories'], queryFn: menuApi.listCategories });
   const { data: items = [], isLoading } = useQuery({
@@ -29,21 +79,55 @@ export default function MenuPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['menu-items'] }),
   });
 
-  const importCsv = async (file: File) => {
-    const fd = new FormData();
-    fd.append('file', file);
-    const token = localStorage.getItem('token');
-    const res = await fetch('/api/menu/import-csv', {
-      method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: fd,
-    });
-    const data = await res.json() as { imported: number; errors: string[] };
-    toast.success(`Imported ${data.imported} items`);
-    if (data.errors.length) toast.error(`${data.errors.length} errors – check console`);
-    console.log('CSV import errors:', data.errors);
-    qc.invalidateQueries({ queryKey: ['menu-items'] });
-    qc.invalidateQueries({ queryKey: ['categories'] });
+  const handleFileSelect = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const text = e.target?.result as string;
+      setCsvText(text);
+      setCsvPreview(parseCsvPreview(text));
+      setImportErrors([]);
+    };
+    reader.readAsText(file);
+    if (fileRef.current) fileRef.current.value = '';
+  };
+
+  const confirmImport = async () => {
+    setImporting(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', new Blob([csvText], { type: 'text/csv' }), 'import.csv');
+      const token = localStorage.getItem('token');
+      const res = await fetch('/api/menu/import-csv', {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: fd,
+      });
+      const data = await res.json() as { imported: number; errors: string[] };
+      if (data.errors.length) {
+        setImportErrors(data.errors);
+      } else {
+        toast.success(`Imported ${data.imported} items`);
+        setCsvPreview(null);
+        setCsvText('');
+      }
+      if (data.imported > 0) {
+        qc.invalidateQueries({ queryKey: ['menu-items'] });
+        qc.invalidateQueries({ queryKey: ['categories'] });
+      }
+    } catch {
+      toast.error('Import failed');
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const downloadSample = () => {
+    const blob = new Blob([SAMPLE_CSV], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'menu-sample.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
   };
 
   const grouped = categories.map((cat) => ({
@@ -63,7 +147,8 @@ export default function MenuPage() {
             Show archived
           </label>
           <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) importCsv(f); }} />
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFileSelect(f); }} />
+          <Button variant="secondary" size="sm" onClick={downloadSample}>↓ Sample CSV</Button>
           <Button variant="secondary" size="sm" onClick={() => fileRef.current?.click()}>Import CSV</Button>
           <Button size="sm" onClick={() => setCreating(true)}>+ Add Item</Button>
         </div>
@@ -72,8 +157,9 @@ export default function MenuPage() {
       {/* CSV format hint */}
       <details className="text-xs text-gray-500 bg-gray-50 rounded-lg p-3">
         <summary className="cursor-pointer font-medium">CSV format</summary>
-        <code className="block mt-2">category,name,price_rupees,is_veg,cgst_rate,sgst_rate,description<br/>
-        Starters,Paneer Tikka,180,1,2.5,2.5,Grilled cottage cheese</code>
+        <code className="block mt-2 whitespace-pre">category,name,price_rupees,is_veg,cgst_rate,sgst_rate,description
+Starters,Paneer Tikka,180,1,2.5,2.5,Grilled cottage cheese</code>
+        <p className="mt-1">is_veg: 1=Veg, 0=Non-Veg. cgst_rate/sgst_rate in % (e.g. 2.5). Click "↓ Sample CSV" to get a template.</p>
       </details>
 
       {grouped.map(({ cat, items: catItems }) =>
@@ -117,6 +203,63 @@ export default function MenuPage() {
       )}
 
       {items.length === 0 && <Empty message="No menu items yet. Import CSV or add manually." />}
+
+      {/* CSV Import Preview Modal */}
+      <Modal
+        open={!!csvPreview}
+        title={`CSV Preview (${csvPreview?.length ?? 0} rows)`}
+        onClose={() => { setCsvPreview(null); setCsvText(''); setImportErrors([]); }}
+      >
+        <div className="space-y-3 max-h-[60vh] overflow-y-auto">
+          {importErrors.length > 0 && (
+            <div className="bg-red-50 border border-red-200 rounded-lg p-3 space-y-1">
+              <p className="text-sm font-semibold text-red-700">Import errors:</p>
+              {importErrors.map((e, i) => <p key={i} className="text-xs text-red-600">{e}</p>)}
+            </div>
+          )}
+          <table className="w-full text-xs text-left border-collapse">
+            <thead>
+              <tr className="bg-gray-50 text-gray-500">
+                <th className="px-2 py-1 border">Row</th>
+                <th className="px-2 py-1 border">Category</th>
+                <th className="px-2 py-1 border">Name</th>
+                <th className="px-2 py-1 border">Price ₹</th>
+                <th className="px-2 py-1 border">Veg</th>
+                <th className="px-2 py-1 border">Error</th>
+              </tr>
+            </thead>
+            <tbody>
+              {csvPreview?.map((r) => (
+                <tr key={r.row} className={r.error ? 'bg-red-50' : 'bg-white'}>
+                  <td className="px-2 py-1 border text-gray-400">{r.row}</td>
+                  <td className="px-2 py-1 border">{r.category}</td>
+                  <td className="px-2 py-1 border font-medium">{r.name}</td>
+                  <td className="px-2 py-1 border">{r.price_rupees}</td>
+                  <td className="px-2 py-1 border">{r.is_veg === '0' ? 'Non-Veg' : 'Veg'}</td>
+                  <td className="px-2 py-1 border text-red-600">{r.error ?? ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {csvPreview?.some((r) => r.error) && (
+            <p className="text-xs text-amber-700 bg-amber-50 p-2 rounded">
+              Rows with errors will be skipped. Valid rows will be imported.
+            </p>
+          )}
+          <div className="flex gap-2 justify-end pt-2 border-t">
+            <Button variant="secondary" onClick={() => { setCsvPreview(null); setCsvText(''); setImportErrors([]); }}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              onClick={confirmImport}
+              disabled={importing || (csvPreview?.length ?? 0) === 0}
+            >
+              {importing ? 'Importing…' : `Import ${csvPreview?.filter((r) => !r.error).length ?? 0} valid rows`}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <ItemFormModal
         open={creating || !!editingItem}
