@@ -20,7 +20,7 @@ jobs:
           node-version: "20"
 
       - name: Install pnpm
-        run: npm install -g pnpm
+        run: npm install -g pnpm@10.28.0
 
       - name: Install dependencies (with native rebuild)
         run: pnpm install --no-frozen-lockfile
