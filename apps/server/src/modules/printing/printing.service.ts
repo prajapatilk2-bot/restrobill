@@ -1,7 +1,14 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as net from 'net';
 import * as crypto from 'crypto';
+import * as os from 'os';
+import * as path from 'path';
+import * as fs from 'fs';
+import { exec } from 'child_process';
+import { promisify } from 'util';
 import { DatabaseService } from '../../database/database.service';
+
+const execAsync = promisify(exec);
 import { EventsService } from '../events/events.service';
 import { SettingsService } from '../settings/settings.service';
 import type { PrintJob } from '@restrobill/shared';
@@ -157,15 +164,37 @@ export class PrintingService {
   }
 
   private async printToWindowsPort(data: Buffer): Promise<void> {
-    // NOT TESTED ON REAL DEVICE
-    // On Windows: configure printer with TCP/IP port pointing to printer IP:9100
-    // then set printerType=network and printerHost=<IP>
-    // For USB printing: install the printer in Windows as a shared printer,
-    // set up a local port (Generic / Text Only driver), then copy raw bytes
-    throw new Error(
-      'USB printing requires Windows raw port configuration. ' +
-      'Set printerType=network and configure printer with TCP/IP port at IP:9100 instead.',
+    if (process.platform !== 'win32') {
+      throw new Error(
+        'USB printing only works on Windows. Use printerType=network on other platforms.',
+      );
+    }
+
+    const s = this.settings.get();
+    const printerName = s.printerName?.trim();
+    if (!printerName) {
+      throw new Error(
+        'USB printer name not set. Go to Settings and enter the Windows printer name ' +
+        '(as shown in Control Panel > Devices and Printers, e.g. "EPSON TM-T82").',
+      );
+    }
+
+    // Write raw ESC/POS bytes to a temp file, then copy /b to the Windows printer.
+    // The printer must have "Generic / Text Only" driver installed in Windows.
+    const tmpFile = path.join(
+      os.tmpdir(),
+      `esc_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.prn`,
     );
+
+    await fs.promises.writeFile(tmpFile, data);
+    try {
+      // Double-quote both paths; redirect stdout/stderr to nul so cmd doesn't hang
+      await execAsync(`cmd /c "copy /b "${tmpFile}" "${printerName}" > nul 2>&1"`, {
+        timeout: 10_000,
+      });
+    } finally {
+      fs.promises.unlink(tmpFile).catch(() => { /* ignore cleanup errors */ });
+    }
   }
 
   // ─── Preview (returns base64 of ESC/POS bytes, for screen display) ────────

@@ -26,7 +26,7 @@ REM Check pnpm
 where pnpm >nul 2>&1
 if %ERRORLEVEL% neq 0 (
     echo Installing pnpm...
-    npm install -g pnpm
+    npm install -g pnpm@10.28.0
 )
 
 REM Check nssm

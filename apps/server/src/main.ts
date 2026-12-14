@@ -5,7 +5,15 @@ import { ValidationPipe, Logger } from '@nestjs/common';
 import { AppModule } from './app.module';
 import { AuthService } from './modules/auth/auth.service';
 import * as os from 'os';
+import * as path from 'path';
+// Resolve express from platform-express so we don't need an extra dependency
+// eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires
+const expressLib: { static: (root: string) => any } = require(
+  require.resolve('express', { paths: [require.resolve('@nestjs/platform-express')] }),
+);
 import * as QRCode from 'qrcode';
+
+const webDistPath = path.join(__dirname, '..', '..', 'web', 'dist');
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { logger: ['log', 'warn', 'error'] });
@@ -21,6 +29,23 @@ async function bootstrap(): Promise<void> {
 
   // WebSocket adapter (plain ws, works over plain HTTP – no secure-context requirement)
   app.useWebSocketAdapter(new WsAdapter(app));
+
+  // Serve web sub-apps – explicit SPA routes BEFORE static catch-all
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const httpApp = app.getHttpAdapter().getInstance() as any;
+  const posHtml = path.join(webDistPath, 'pos.html');
+  const waiterHtml = path.join(webDistPath, 'waiter.html');
+  const indexHtml = path.join(webDistPath, 'index.html');
+  httpApp.get(['/pos', '/pos/*'], (_req: any, res: any) => res.sendFile(posHtml));
+  httpApp.get(['/waiter', '/waiter/*'], (_req: any, res: any) => res.sendFile(waiterHtml));
+  httpApp.use(expressLib.static(webDistPath));
+  httpApp.get('*', (req: any, res: any, next: any) => {
+    if ((req.path as string).startsWith('/api/') || (req.path as string).startsWith('/ws')) {
+      next();
+      return;
+    }
+    res.sendFile(indexHtml);
+  });
 
   // CORS for local LAN (waiter phones on same network)
   app.enableCors({ origin: '*', credentials: false });
