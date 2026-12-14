@@ -1,6 +1,3 @@
 packages:
   - 'apps/*'
   - 'packages/*'
-
-settings:
-  minimumReleaseAge: 0
