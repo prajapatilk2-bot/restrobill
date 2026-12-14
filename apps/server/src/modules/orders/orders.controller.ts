@@ -1,14 +1,72 @@
 import {
   Controller, Get, Post, Patch, Param, Body, Query, UseGuards,
+  BadRequestException,
 } from '@nestjs/common';
-import { OrdersService, PlaceOrderInput, AddItemInput } from './orders.service';
+import { OrdersService, AddItemInput } from './orders.service';
+import { MenuService } from '../menu/menu.service';
 import { JwtAuthGuard, CurrentUser } from '../auth/guards';
 import type { JwtPayload } from '../auth/auth.service';
+import type { OrderType } from '@restrobill/shared';
+
+/** Simplified item from web client: only id, qty, optional variant/addon/notes */
+interface WebOrderItem {
+  menuItemId: string;
+  qty: number;
+  variantId?: string;
+  addonIds?: string[];
+  notes?: string;
+}
 
 @Controller('api/orders')
 @UseGuards(JwtAuthGuard)
 export class OrdersController {
-  constructor(private readonly orders: OrdersService) {}
+  constructor(
+    private readonly orders: OrdersService,
+    private readonly menu: MenuService,
+  ) {}
+
+  /** Resolve WebOrderItem[] → AddItemInput[] by looking up menu data */
+  private resolveItems(items: WebOrderItem[]): AddItemInput[] {
+    return items.map((wi) => {
+      const menuItem = this.menu.getItem(wi.menuItemId);
+
+      let unitPrice = menuItem.basePrice;
+      let variantId: string | undefined;
+      let variantName: string | undefined;
+      let variantPriceDelta = 0;
+
+      if (wi.variantId) {
+        const variant = menuItem.variants.find((v) => v.id === wi.variantId);
+        if (!variant) throw new BadRequestException(`Variant ${wi.variantId} not found`);
+        variantId = variant.id;
+        variantName = variant.name;
+        variantPriceDelta = variant.priceDelta;
+        unitPrice = menuItem.basePrice + variant.priceDelta;
+      }
+
+      const addons: AddItemInput['addons'] = [];
+      for (const addonId of wi.addonIds ?? []) {
+        const addon = menuItem.addons.find((a) => a.id === addonId);
+        if (!addon) throw new BadRequestException(`Addon ${addonId} not found`);
+        addons.push({ addonId: addon.id, addonName: addon.name, addonPrice: addon.price, quantity: 1 });
+        unitPrice += addon.price;
+      }
+
+      return {
+        menuItemId: menuItem.id,
+        menuItemName: menuItem.name,
+        menuItemPrice: menuItem.basePrice,
+        variantId,
+        variantName,
+        variantPriceDelta,
+        quantity: wi.qty,
+        instructions: wi.notes,
+        cgstRate: menuItem.cgstRate,
+        sgstRate: menuItem.sgstRate,
+        addons,
+      };
+    });
+  }
 
   @Get()
   list(@Query('status') status?: string, @Query('tableId') tableId?: string) {
@@ -28,18 +86,30 @@ export class OrdersController {
 
   @Post()
   placeOrder(
-    @Body() body: Omit<PlaceOrderInput, 'waiterUserId'>,
+    @Body() body: {
+      idempotencyKey: string;
+      tableId?: string;
+      orderType: OrderType;
+      customerName?: string;
+      customerMobile?: string;
+      notes?: string;
+      items: WebOrderItem[];
+    },
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.orders.placeOrder({ ...body, waiterUserId: user.sub });
+    return this.orders.placeOrder({
+      ...body,
+      waiterUserId: user.sub,
+      items: this.resolveItems(body.items),
+    });
   }
 
   @Post(':id/items')
   addItems(
     @Param('id') id: string,
-    @Body() body: { items: AddItemInput[] },
+    @Body() body: { items: WebOrderItem[] },
   ) {
-    return this.orders.addItems(id, body.items);
+    return this.orders.addItems(id, this.resolveItems(body.items));
   }
 
   @Patch(':id/items/cancel')

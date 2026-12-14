@@ -3,9 +3,10 @@ import { OrdersService } from './orders.service';
 import { OrdersController } from './orders.controller';
 import { EventsModule } from '../events/events.module';
 import { TablesModule } from '../tables/tables.module';
+import { MenuModule } from '../menu/menu.module';
 
 @Module({
-  imports: [EventsModule, TablesModule],
+  imports: [EventsModule, TablesModule, MenuModule],
   providers: [OrdersService],
   controllers: [OrdersController],
   exports: [OrdersService],

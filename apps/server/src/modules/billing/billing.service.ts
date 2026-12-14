@@ -77,7 +77,8 @@ export class BillingService {
 
   // ─── Create (finalized immediately) ──────────────────────────────────────
 
-  createBill(input: CreateBillInput): Bill {
+  createBill(inputArg: CreateBillInput): Bill {
+    let input = inputArg;
     const s = this.settings.get();
 
     // Cashier discount limit
@@ -101,6 +102,14 @@ export class BillingService {
       orderItemId: string | null; itemName: string; variantName: string | null;
       quantity: number; unitPrice: number; cgstRate: number; sgstRate: number;
     }[] = [];
+
+    // If only tableId given, resolve the active order for that table
+    if (!input.orderId && input.tableId && !input.manualItems) {
+      const activeOrderRow = this.db.raw.prepare<[string], { id: string }>(
+        `SELECT id FROM orders WHERE table_id=? AND status IN ('placed','served') ORDER BY created_at DESC LIMIT 1`
+      ).get(input.tableId) as { id: string } | undefined;
+      if (activeOrderRow) input = { ...input, orderId: activeOrderRow.id };
+    }
 
     if (input.orderId) {
       const order = this.orders.getOrder(input.orderId);
@@ -216,6 +225,62 @@ export class BillingService {
   }
 
   // ─── Void + reissue ───────────────────────────────────────────────────────
+
+
+  addPayment(billId: string, method: string, amount: number, userId: string, upiRef?: string): Payment {
+    const bill = this.getBill(billId);
+    if (bill.status === 'void') throw new ConflictException('Cannot add payment to a voided bill');
+    const payId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const deviceId = 'server';
+    const status = method === 'cash' ? 'confirmed' : 'pending';
+    this.db.transaction(() => {
+      this.db.raw.prepare(
+        `INSERT INTO payments(id,bill_id,method,amount,status,upi_ref,confirmed_by,confirmed_at,created_at,device_id) VALUES(?,?,?,?,?,?,?,?,?,?)`
+      ).run(payId, billId, method, amount, status,
+        upiRef ?? null,
+        method === 'cash' ? userId : null,
+        method === 'cash' ? now : null,
+        now, deviceId);
+      this.db.raw.prepare(
+        `INSERT INTO payment_audit(id,payment_id,action,performed_by,notes,created_at) VALUES(?,?,?,?,?,?)`
+      ).run(crypto.randomUUID(), payId, 'created', userId, `method=${method} amount=${amount}`, now);
+      this.events.emit('payment.created', { billId, payId, method, amount });
+    });
+    const row = this.db.raw.prepare<[string], PaymentRow>('SELECT * FROM payments WHERE id=?').get(payId) as PaymentRow;
+    return this.mapPayment(row);
+  }
+
+  confirmPayment(billId: string, paymentId: string, userId: string): Payment {
+    const pay = this.db.raw.prepare<[string], PaymentRow>('SELECT * FROM payments WHERE id=?').get(paymentId) as PaymentRow | undefined;
+    if (!pay) throw new NotFoundException('Payment not found');
+    if (pay.bill_id !== billId) throw new NotFoundException('Payment not on this bill');
+    if (pay.status === 'confirmed') throw new ConflictException('Payment already confirmed');
+    const now = new Date().toISOString();
+    this.db.transaction(() => {
+      this.db.raw.prepare(
+        `UPDATE payments SET status='confirmed', confirmed_by=?, confirmed_at=? WHERE id=?`
+      ).run(userId, now, paymentId);
+      this.db.raw.prepare(
+        `INSERT INTO payment_audit(id,payment_id,action,performed_by,notes,created_at) VALUES(?,?,?,?,?,?)`
+      ).run(crypto.randomUUID(), paymentId, 'confirmed', userId, 'manual confirm', now);
+      this.events.emit('payment.confirmed', { billId, paymentId, confirmedBy: userId });
+    });
+    const row = this.db.raw.prepare<[string], PaymentRow>('SELECT * FROM payments WHERE id=?').get(paymentId) as PaymentRow;
+    return this.mapPayment(row);
+  }
+
+  private mapPayment(p: PaymentRow): Payment {
+    const confirmedByName = p.confirmed_by
+      ? (this.db.raw.prepare<[string], { name: string }>('SELECT name FROM users WHERE id=?').get(p.confirmed_by) as { name: string } | undefined)?.name ?? null
+      : null;
+    return {
+      id: p.id, billId: p.bill_id, method: p.method as Payment['method'],
+      amount: p.amount, status: p.status as Payment['status'],
+      upiRef: p.upi_ref, confirmedBy: p.confirmed_by,
+      confirmedByName, confirmedAt: p.confirmed_at, createdAt: p.created_at,
+    };
+  }
 
   voidBill(billId: string, reason: string, voidedByUserId: string): Bill {
     const bill = this.getBill(billId);

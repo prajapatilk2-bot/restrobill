@@ -46,6 +46,26 @@ export class BillingController {
     return this.billing.reissueBillSimple(id, body.reason, user.sub);
   }
 
+  @Post(':id/payments')
+  @UseGuards(RolesGuard) @Roles('admin', 'cashier')
+  addPayment(
+    @Param('id') id: string,
+    @Body() body: { method: string; amount: number; upiRef?: string },
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.billing.addPayment(id, body.method, body.amount, user.sub, body.upiRef);
+  }
+
+  @Post(':id/payments/:paymentId/confirm')
+  @UseGuards(RolesGuard) @Roles('admin', 'cashier')
+  confirmPayment(
+    @Param('id') id: string,
+    @Param('paymentId') paymentId: string,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.billing.confirmPayment(id, paymentId, user.sub);
+  }
+
   @Post(':id/print')
   @UseGuards(RolesGuard) @Roles('admin', 'cashier')
   print(@Param('id') id: string, @Query('reprint') reprint?: string) {
