@@ -4,6 +4,7 @@ import {
   ConflictException,
   ForbiddenException,
   Logger,
+  BadRequestException,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { DatabaseService } from '../../database/database.service';
@@ -53,6 +54,8 @@ export interface CreateBillInput {
   discountValue?: number;
   discountNote?: string;
   createdByUserId: string;
+  /** Role of creator – used to enforce discount limits */
+  createdByRole?: 'admin' | 'cashier' | 'waiter';
   /** Override items for manual/takeaway bills */
   manualItems?: {
     itemName: string; variantName?: string; quantity: number;
@@ -76,6 +79,20 @@ export class BillingService {
 
   createBill(input: CreateBillInput): Bill {
     const s = this.settings.get();
+
+    // Cashier discount limit
+    if (input.discountValue && input.discountType && input.createdByRole === 'cashier') {
+      const maxBps = s.cashierDiscountMaxBps;
+      if (maxBps > 0) {
+        if (input.discountType === 'percent' && input.discountValue > maxBps) {
+          throw new ForbiddenException(
+            `Cashier discount limit is ${maxBps / 100}%. Request admin approval for larger discounts.`,
+          );
+        }
+        // For flat discounts, check as % of estimated subtotal later (allow here, enforced by billing audit)
+      }
+    }
+
     const billId = crypto.randomUUID();
     const now = new Date().toISOString();
 

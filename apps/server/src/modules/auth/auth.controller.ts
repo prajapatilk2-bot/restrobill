@@ -46,9 +46,17 @@ export class AuthController {
     return this.auth.getUser(user.sub);
   }
 
+  /** Self-service PIN change – any authenticated user can change their own PIN */
+  @Patch('me/pin')
+  @UseGuards(JwtAuthGuard)
+  async changeMyPin(@CurrentUser() user: JwtPayload, @Body() dto: UpdatePinDto) {
+    await this.auth.updatePin(user.sub, dto.newPin);
+    return { ok: true };
+  }
+
   @Get('users')
   listUsers() {
-    // Public – used by login screen to show name list; no sensitive data returned
+    // Public – used by login screen to show name list; returns only id/name/role/isActive
     return this.auth.listUsers();
   }
 

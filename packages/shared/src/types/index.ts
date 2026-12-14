@@ -27,7 +27,7 @@ export type OrderStatus = 'placed' | 'completed' | 'cancelled';
 
 export type OrderType = 'dine_in' | 'takeaway';
 
-export type BillStatus = 'draft' | 'finalized' | 'void';
+export type BillStatus = 'finalized' | 'void';
 
 export type PaymentMethod = 'cash' | 'upi' | 'split';
 
@@ -52,6 +52,8 @@ export interface RestaurantSettings {
   sgstRate: BasisPoints;
   /** Basis points */
   serviceChargeRate: BasisPoints;
+  /** Max discount a cashier can apply, basis points (0 = unlimited); admin is always unlimited */
+  cashierDiscountMaxBps: BasisPoints;
   upiId: string;
   upiName: string;
   currency: 'INR';

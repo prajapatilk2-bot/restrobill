@@ -76,7 +76,7 @@ export default function BillingPage() {
     },
   });
 
-  const activeBill = bills.find((b) => b.status === 'draft' || b.status === 'finalized');
+  const activeBill = bills.find((b) => b.status === 'finalized');
 
   return (
     <div className="p-6 max-w-4xl mx-auto space-y-4">

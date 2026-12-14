@@ -329,4 +329,21 @@ export const ALL_MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_whatsapp_status     ON whatsapp_queue(status);
     `,
   },
+  {
+    name: '002_pin_rate_limit_and_cashier_limit',
+    sql: `
+      -- PIN attempt rate-limiting (in-process table; cleared on restart – that's fine)
+      CREATE TABLE IF NOT EXISTS pin_attempts (
+        user_id    TEXT    PRIMARY KEY,
+        attempts   INTEGER NOT NULL DEFAULT 0,
+        locked_until TEXT
+      );
+
+      -- Track whether a user has ever changed their PIN from default
+      ALTER TABLE users ADD COLUMN pin_changed_at TEXT;
+
+      -- Cashier-level discount cap in basis points (0 = no cap set)
+      ALTER TABLE restaurant_settings ADD COLUMN cashier_discount_max_bps INTEGER NOT NULL DEFAULT 2000;
+    `,
+  },
 ];

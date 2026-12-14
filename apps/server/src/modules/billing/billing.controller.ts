@@ -22,8 +22,8 @@ export class BillingController {
 
   @Post()
   @UseGuards(RolesGuard) @Roles('admin', 'cashier')
-  create(@Body() body: Omit<CreateBillInput, 'createdByUserId'>, @CurrentUser() user: JwtPayload) {
-    return this.billing.createBill({ ...body, createdByUserId: user.sub });
+  create(@Body() body: Omit<CreateBillInput, 'createdByUserId' | 'createdByRole'>, @CurrentUser() user: JwtPayload) {
+    return this.billing.createBill({ ...body, createdByUserId: user.sub, createdByRole: user.role });
   }
 
   @Post(':id/void')

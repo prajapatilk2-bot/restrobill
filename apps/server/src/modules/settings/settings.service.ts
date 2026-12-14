@@ -10,6 +10,7 @@ interface SettingsRow {
   cgst_rate: number;
   sgst_rate: number;
   service_charge_rate: number;
+  cashier_discount_max_bps: number;
   upi_id: string;
   upi_name: string;
   currency: string;
@@ -30,6 +31,7 @@ const COL_MAP: Record<keyof Omit<RestaurantSettings, 'deviceId' | 'currency'>, s
   cgstRate: 'cgst_rate',
   sgstRate: 'sgst_rate',
   serviceChargeRate: 'service_charge_rate',
+  cashierDiscountMaxBps: 'cashier_discount_max_bps',
   upiId: 'upi_id',
   upiName: 'upi_name',
   timezone: 'timezone',
@@ -98,6 +100,7 @@ export class SettingsService implements OnApplicationBootstrap {
       cgstRate: row.cgst_rate,
       sgstRate: row.sgst_rate,
       serviceChargeRate: row.service_charge_rate,
+      cashierDiscountMaxBps: row.cashier_discount_max_bps ?? 2000,
       upiId: row.upi_id,
       upiName: row.upi_name,
       currency: 'INR',
