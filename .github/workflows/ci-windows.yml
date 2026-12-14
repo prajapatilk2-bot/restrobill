@@ -1,0 +1,81 @@
+name: CI (Windows)
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+jobs:
+  build-and-test:
+    name: Build & smoke-test on Windows
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install pnpm
+        run: npm install -g pnpm
+
+      - name: Install dependencies (with native rebuild)
+        run: pnpm install --frozen-lockfile
+        env:
+          npm_config_build_from_source: "true"
+
+      - name: Rebuild better-sqlite3 for current Node
+        run: pnpm --filter @restrobill/server exec -- node-gyp-build
+        working-directory: node_modules/better-sqlite3
+        continue-on-error: true
+
+      - name: Build shared package
+        run: pnpm --filter @restrobill/shared build
+
+      - name: Build web
+        run: pnpm --filter @restrobill/web build
+
+      - name: Build server
+        run: pnpm --filter @restrobill/server build
+
+      - name: Smoke test – start server and check /api/status
+        shell: pwsh
+        run: |
+          $env:DATA_DIR = "${{ github.workspace }}\data"
+          $env:JWT_SECRET = "ci-test-secret-not-for-production"
+          $env:PORT = "3001"
+          New-Item -ItemType Directory -Force -Path $env:DATA_DIR | Out-Null
+
+          $proc = Start-Process node `
+            -ArgumentList "${{ github.workspace }}\apps\server\dist\main.js" `
+            -NoNewWindow -PassThru `
+            -RedirectStandardOutput "${{ github.workspace }}\server.log" `
+            -RedirectStandardError  "${{ github.workspace }}\server-err.log"
+
+          Write-Host "Server PID: $($proc.Id)"
+
+          # Wait up to 30 s for /api/status to return 200
+          $ok = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep 1
+            try {
+              $r = Invoke-WebRequest -Uri "http://localhost:3001/api/status" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+              if ($r.StatusCode -eq 200) { $ok = $true; break }
+            } catch { }
+          }
+
+          $proc.Kill()
+
+          if (-not $ok) {
+            Write-Host "=== server.log ==="
+            Get-Content "${{ github.workspace }}\server.log"
+            Write-Host "=== server-err.log ==="
+            Get-Content "${{ github.workspace }}\server-err.log"
+            Write-Error "Server did not respond to /api/status within 30s"
+            exit 1
+          }
+
+          Write-Host "Smoke test PASSED – /api/status returned 200"

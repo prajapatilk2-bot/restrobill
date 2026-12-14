@@ -45,13 +45,15 @@ if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"
 
 REM Create .env if missing
 if not exist "%APP_DIR%\.env" (
-    echo Creating .env ...
+    echo Creating .env with random JWT_SECRET ...
+    for /f "delims=" %%r in ('powershell -NoProfile -Command "[System.BitConverter]::ToString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(48)).Replace('-','')" 2^>nul') do set RAND_SECRET=%%r
+    if not defined RAND_SECRET set RAND_SECRET=CHANGE_THIS_TO_A_RANDOM_SECRET_NOW
     (
         echo DATA_DIR=%DATA_DIR%
         echo PORT=%PORT%
-        echo JWT_SECRET=CHANGE_THIS_TO_A_RANDOM_SECRET
+        echo JWT_SECRET=%RAND_SECRET%
     ) > "%APP_DIR%\.env"
-    echo WARNING: Edit .env and change JWT_SECRET before going live!
+    echo JWT_SECRET written to .env (keep it secret^).
 )
 
 REM Install dependencies and build
@@ -107,7 +109,7 @@ echo POS panel   : http://localhost:%PORT%/pos
 echo Waiter URL  : http://localhost:%PORT%/waiter
 echo.
 echo IMPORTANT:
-echo   1. Edit .env and change JWT_SECRET to a strong random string
+echo   1. Keep .env private – it contains the JWT_SECRET (auto-generated).
 echo   2. Login with any user shown, PIN = 0000, then change PIN immediately
 echo   3. Go to Admin ^> Settings and fill in restaurant details
 echo   4. Add tables, menu categories, and menu items
