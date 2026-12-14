@@ -1,0 +1,48 @@
+import {
+  Controller, Get, Post, Param, Body, Query, UseGuards,
+} from '@nestjs/common';
+import { PaymentsService } from './payments.service';
+import { JwtAuthGuard, RolesGuard, Roles, CurrentUser } from '../auth/guards';
+import type { JwtPayload } from '../auth/auth.service';
+import type { PaymentMethod } from '@restrobill/shared';
+
+@Controller('api/payments')
+@UseGuards(JwtAuthGuard)
+export class PaymentsController {
+  constructor(private readonly payments: PaymentsService) {}
+
+  @Get('bill/:billId')
+  listForBill(@Param('billId') billId: string) {
+    return this.payments.listForBill(billId);
+  }
+
+  @Post('bill/:billId')
+  @UseGuards(RolesGuard) @Roles('admin', 'cashier')
+  create(
+    @Param('billId') billId: string,
+    @Body() body: { method: PaymentMethod; amount: number },
+  ) {
+    return this.payments.createPayment(billId, body.method, body.amount);
+  }
+
+  @Post(':id/confirm')
+  @UseGuards(RolesGuard) @Roles('admin', 'cashier')
+  confirm(
+    @Param('id') id: string,
+    @Body() body: { upiRef?: string },
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.payments.confirmPayment(id, user.sub, body.upiRef);
+  }
+
+  @Get('upi-qr')
+  @UseGuards(RolesGuard) @Roles('admin', 'cashier')
+  upiQr(@Query('billId') billId: string, @Query('amount') amount: string) {
+    return this.payments.generateUpiQr(billId, parseInt(amount, 10));
+  }
+
+  @Get('waiter-qr')
+  waiterQr(@Query('url') url: string) {
+    return this.payments.generateWaiterUrlQr(url);
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "restrobill",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Restaurant POS \u2013 monorepo root",
+  "scripts": {
+    "dev:server": "pnpm --filter @restrobill/server dev",
+    "dev:web": "pnpm --filter @restrobill/web dev",
+    "build:shared": "pnpm --filter @restrobill/shared build",
+    "build:server": "pnpm --filter @restrobill/server build",
+    "build:web": "pnpm --filter @restrobill/web build",
+    "build": "pnpm build:shared && pnpm build:server && pnpm build:web",
+    "lint": "pnpm -r run lint",
+    "typecheck": "pnpm -r run typecheck",
+    "dep-check": "depcruise apps/server/src --config .dependency-cruiser.cjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.4",
+    "dependency-cruiser": "^16.4.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@nestjs/core",
+      "better-sqlite3",
+      "esbuild"
+    ]
+  }
+}

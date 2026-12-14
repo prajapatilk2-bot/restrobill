@@ -1,0 +1,212 @@
+/**
+ * API client – thin wrapper over fetch.
+ * Token is stored in localStorage and injected into every request.
+ * All money comes from the server as paise; we convert only at display time.
+ */
+import type {
+  User, RestaurantSettings, RestaurantTable, MenuCategory, MenuItem,
+  Order, Bill, Payment, KotTicket, PrintJob, SystemStatus, AuthLoginResponse,
+  WhatsAppQueueItem,
+} from '@restrobill/shared';
+
+const BASE = '/api';
+
+function getToken(): string | null {
+  return localStorage.getItem('token');
+}
+
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+    signal,
+  });
+
+  if (res.status === 401) {
+    localStorage.removeItem('token');
+    window.location.reload();
+  }
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error((err as { message?: string }).message ?? res.statusText);
+  }
+
+  if (res.status === 204) return undefined as T;
+  return res.json() as Promise<T>;
+}
+
+const get  = <T>(path: string, signal?: AbortSignal) => request<T>('GET', path, undefined, signal);
+const post = <T>(path: string, body?: unknown)        => request<T>('POST', path, body);
+const patch = <T>(path: string, body?: unknown)       => request<T>('PATCH', path, body);
+const del  = <T>(path: string)                        => request<T>('DELETE', path);
+
+// ─── Auth ─────────────────────────────────────────────────────────────────────
+
+export const auth = {
+  login: (userId: string, pin: string) =>
+    post<AuthLoginResponse>('/auth/login', { userId, pin }),
+  me: () => get<User>('/auth/me'),
+  listUsers: () => get<User[]>('/auth/users'),
+  createUser: (name: string, role: User['role'], pin: string) =>
+    post<User>('/auth/users', { name, role, pin }),
+  updatePin: (id: string, newPin: string) =>
+    patch<void>(`/auth/users/${id}/pin`, { newPin }),
+  deactivateUser: (id: string) => del(`/auth/users/${id}`),
+};
+
+// ─── Settings ─────────────────────────────────────────────────────────────────
+
+export const settings = {
+  get: () => get<RestaurantSettings>('/settings'),
+  update: (data: Partial<RestaurantSettings>) => patch<RestaurantSettings>('/settings', data),
+};
+
+// ─── Tables ───────────────────────────────────────────────────────────────────
+
+export const tables = {
+  list: () => get<RestaurantTable[]>('/tables'),
+  create: (name: string, capacity: number) => post<RestaurantTable>('/tables', { name, capacity }),
+  bulkCreate: (ts: { name: string; capacity: number }[]) =>
+    post<RestaurantTable[]>('/tables/bulk', { tables: ts }),
+  update: (id: string, name: string, capacity: number) =>
+    patch<RestaurantTable>(`/tables/${id}`, { name, capacity }),
+  delete: (id: string) => del(`/tables/${id}`),
+  releaseTable: (tableId: string) => patch(`/orders/table/${tableId}/release`),
+};
+
+// ─── Menu ─────────────────────────────────────────────────────────────────────
+
+export const menu = {
+  listCategories: () => get<MenuCategory[]>('/menu/categories'),
+  listItems: (includeArchived = false) =>
+    get<MenuItem[]>(`/menu/items${includeArchived ? '?includeArchived=true' : ''}`),
+  listWithItems: () => get<(MenuCategory & { items: MenuItem[] })[]>('/menu/categories?withItems=true'),
+  getItem: (id: string) => get<MenuItem>(`/menu/items/${id}`),
+  createItem: (data: Partial<MenuItem>) => post<MenuItem>('/menu/items', data),
+  updateItem: (id: string, data: Partial<MenuItem>) => patch<MenuItem>(`/menu/items/${id}`, data),
+  archiveItem: (id: string) => del(`/menu/items/${id}`),
+};
+
+// ─── Orders ───────────────────────────────────────────────────────────────────
+
+export type PlaceOrderPayload = {
+  idempotencyKey: string;
+  tableId?: string;
+  orderType?: 'dine_in' | 'takeaway';
+  customerName?: string;
+  customerMobile?: string;
+  notes?: string;
+  items: {
+    menuItemId: string;
+    qty: number;
+    variantId?: string;
+    addons?: { addonId: string; qty: number }[];
+    notes?: string;
+  }[];
+};
+
+export const orders = {
+  list: (status?: string) =>
+    get<Order[]>(`/orders${status ? `?status=${status}` : ''}`),
+  get: (id: string) => get<Order>(`/orders/${id}`),
+  listByTable: (tableId: string) =>
+    get<Order[]>(`/orders?tableId=${encodeURIComponent(tableId)}`),
+  getActiveForTable: (tableId: string) =>
+    get<Order | null>(`/orders/table/${tableId}/active`),
+  place: (payload: PlaceOrderPayload) => post<Order>('/orders', payload),
+  addItems: (orderId: string, items: PlaceOrderPayload['items']) =>
+    post<Order>(`/orders/${orderId}/items`, { items }),
+  cancelItems: (orderId: string, itemIds: string[]) =>
+    patch<Order>(`/orders/${orderId}/items/cancel`, { itemIds }),
+  complete: (orderId: string) => patch<Order>(`/orders/${orderId}/complete`),
+};
+
+// ─── KOT ──────────────────────────────────────────────────────────────────────
+
+export const kots = {
+  listForOrder: (orderId: string) => get<KotTicket[]>(`/kots/order/${orderId}`),
+  reprint: (kotId: string) => post(`/kots/${kotId}/reprint`),
+};
+
+// ─── Billing ──────────────────────────────────────────────────────────────────
+
+export const billing = {
+  listAll: () => get<Bill[]>('/bills'),
+  listByTable: (tableId: string) =>
+    get<Bill[]>(`/bills?tableId=${encodeURIComponent(tableId)}`),
+  get: (id: string) => get<Bill>(`/bills/${id}`),
+  create: (data: {
+    tableId?: string;
+    orderId?: string;
+    customerName?: string;
+    customerMobile?: string;
+    discountPercent?: number;
+    discountAmount?: number;
+    discountNote?: string;
+    manualItems?: { itemName: string; quantity: number; unitPrice: number; cgstRate: number; sgstRate: number }[];
+  }) => post<Bill>('/bills', data),
+  voidBill: (id: string, reason: string) => post<Bill>(`/bills/${id}/void`, { reason }),
+  reissue: (id: string, reason: string) => post<Bill>(`/bills/${id}/reissue`, { reason }),
+  print: (id: string, reprint?: boolean) =>
+    post(`/bills/${id}/print${reprint ? '?reprint=true' : ''}`),
+};
+
+// ─── Payments ─────────────────────────────────────────────────────────────────
+
+export const payments = {
+  listByBill: (billId: string) => get<Payment[]>(`/payments/bill/${billId}`),
+  create: (billId: string, data: { amount: number; method: string; reference?: string }) =>
+    post<Payment>(`/payments/bill/${billId}`, data),
+  confirm: (paymentId: string, upiRef?: string) =>
+    post<Payment>(`/payments/${paymentId}/confirm`, { upiRef }),
+  getUpiQr: (billId: string, amountPaise: number) =>
+    get<{ qrDataUrl: string; upiUrl: string }>(
+      `/payments/upi-qr?billId=${encodeURIComponent(billId)}&amount=${amountPaise}`,
+    ),
+  waiterQr: (url: string) =>
+    get<string>(`/payments/waiter-qr?url=${encodeURIComponent(url)}`),
+};
+
+// ─── Print ────────────────────────────────────────────────────────────────────
+
+export const printing = {
+  listJobs: (limit?: number) => get<PrintJob[]>(`/print/jobs${limit ? `?limit=${limit}` : ''}`),
+  testPrint: () => post<{ jobId: string; bytes: string }>('/print/test'),
+  retry: (id: string) => post(`/print/jobs/${id}/retry`),
+};
+
+// ─── Status ───────────────────────────────────────────────────────────────────
+
+export const statusApi = {
+  get: () => get<SystemStatus>('/status'),
+};
+
+// ─── WhatsApp ─────────────────────────────────────────────────────────────────
+
+export const whatsapp = {
+  status: () => get<{ connected: boolean }>('/whatsapp/status'),
+  qr: () => get<{ qrDataUrl: string | null }>('/whatsapp/qr'),
+  queue: (limit = 50) => get<WhatsAppQueueItem[]>(`/whatsapp/queue?limit=${limit}`),
+  send: (billId: string, mobile: string, type: 'bill' | 'receipt') =>
+    post('/whatsapp/send', { billId, mobile, type }),
+  disconnect: () => post<{ disconnected: boolean }>('/whatsapp/disconnect', {}),
+};
+
+// ─── Formatting helpers (paise → display) ─────────────────────────────────────
+
+export function rupeesDisplay(paise: number): string {
+  const neg = paise < 0;
+  const abs = Math.abs(paise);
+  return `${neg ? '-' : ''}₹${(abs / 100).toFixed(2)}`;
+}
