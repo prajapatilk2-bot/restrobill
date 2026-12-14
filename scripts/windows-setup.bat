@@ -5,7 +5,7 @@ REM Set RESTROBILL_CI_MODE=1 to skip the final pause (CI / automation).
 
 setlocal EnableDelayedExpansion
 
-set APP_DIR=%~dp0..
+for %%i in ("%~dp0..") do set "APP_DIR=%%~fi"
 if not defined DATA_DIR set "DATA_DIR=%APP_DIR%\data"
 if not defined LOG_DIR  set "LOG_DIR=%APP_DIR%\logs"
 set SERVICE_NAME=RestroBill
@@ -144,7 +144,10 @@ echo Starting service...
 nssm start %SERVICE_NAME%
 if errorlevel 1 (
     echo.
-    echo ERROR: Service failed to start. Check logs in %LOG_DIR%
+    echo ERROR: Service failed to start.
+    nssm status %SERVICE_NAME%
+    if exist "%LOG_DIR%\restrobill.log"       type "%LOG_DIR%\restrobill.log"
+    if exist "%LOG_DIR%\restrobill-error.log"  type "%LOG_DIR%\restrobill-error.log"
     exit /b 1
 )
 
