@@ -61,10 +61,13 @@ export interface RestaurantSettings {
   /** MM-DD, default '04-01' */
   financialYearStart: string;
   printerType: 'network' | 'usb';
+  /** IP/hostname for network printing */
   printerHost: string;
   printerPort: number;
   /** Characters per line: 32 for 2-inch, 48 for 3-inch */
   printerWidth: number;
+  /** Windows printer name for USB mode (Devices & Printers, e.g. "EPSON TM-T82") */
+  printerName: string;
   deviceId: string;
 }
 

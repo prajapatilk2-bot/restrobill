@@ -346,4 +346,11 @@ export const ALL_MIGRATIONS: Migration[] = [
       ALTER TABLE restaurant_settings ADD COLUMN cashier_discount_max_bps INTEGER NOT NULL DEFAULT 2000;
     `,
   },
+  {
+    name: '003_printer_name',
+    sql: `
+      -- Windows USB printer name (as shown in Devices and Printers, e.g. "EPSON TM-T82")
+      ALTER TABLE restaurant_settings ADD COLUMN printer_name TEXT NOT NULL DEFAULT '';
+    `,
+  },
 ];

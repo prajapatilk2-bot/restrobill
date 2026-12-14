@@ -103,15 +103,33 @@ export class BillingService {
       quantity: number; unitPrice: number; cgstRate: number; sgstRate: number;
     }[] = [];
 
-    // If only tableId given, resolve the active order for that table
+    // If tableId given (no specific orderId), aggregate ALL active orders for that table
     if (!input.orderId && input.tableId && !input.manualItems) {
-      const activeOrderRow = this.db.raw.prepare<[string], { id: string }>(
-        `SELECT id FROM orders WHERE table_id=? AND status IN ('placed','served') ORDER BY created_at DESC LIMIT 1`
-      ).get(input.tableId) as { id: string } | undefined;
-      if (activeOrderRow) input = { ...input, orderId: activeOrderRow.id };
-    }
-
-    if (input.orderId) {
+      const activeOrderRows = this.db.raw.prepare<[string], { id: string }>(
+        `SELECT id FROM orders WHERE table_id=? AND status IN ('placed','served') ORDER BY created_at ASC`
+      ).all(input.tableId) as { id: string }[];
+      for (const row of activeOrderRows) {
+        const order = this.orders.getOrder(row.id);
+        for (const item of order.items) {
+          if (item.cancelledAt) continue;
+          const addonTotal = item.addons.reduce((s, a) => s + a.addonPrice * a.quantity, 0);
+          const unitPrice = item.unitPrice + addonTotal;
+          lines.push({
+            orderItemId: item.id,
+            itemName: item.menuItemName + (item.addons.length ? ` +add-ons` : ''),
+            variantName: item.variantName,
+            quantity: item.quantity,
+            unitPrice,
+            cgstRate: item.cgstRate,
+            sgstRate: item.sgstRate,
+          });
+        }
+      }
+      // Record only the latest orderId on the bill row for reference
+      if (activeOrderRows.length > 0) {
+        input = { ...input, orderId: activeOrderRows[activeOrderRows.length - 1].id };
+      }
+    } else if (input.orderId) {
       const order = this.orders.getOrder(input.orderId);
       for (const item of order.items) {
         if (item.cancelledAt) continue;

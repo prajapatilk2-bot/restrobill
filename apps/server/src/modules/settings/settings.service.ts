@@ -20,6 +20,7 @@ interface SettingsRow {
   printer_host: string;
   printer_port: number;
   printer_width: number;
+  printer_name: string;
   updated_at: string;
 }
 
@@ -40,6 +41,7 @@ const COL_MAP: Record<keyof Omit<RestaurantSettings, 'deviceId' | 'currency'>, s
   printerHost: 'printer_host',
   printerPort: 'printer_port',
   printerWidth: 'printer_width',
+  printerName: 'printer_name',
 };
 
 @Injectable()
@@ -110,6 +112,7 @@ export class SettingsService implements OnApplicationBootstrap {
       printerHost: row.printer_host,
       printerPort: row.printer_port,
       printerWidth: row.printer_width,
+      printerName: row.printer_name ?? '',
       deviceId: this.db.deviceId,
     };
   }
