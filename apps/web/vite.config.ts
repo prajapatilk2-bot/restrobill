@@ -15,6 +15,8 @@ export default defineConfig({
         admin:  path.resolve(__dirname, 'index.html'),
         pos:    path.resolve(__dirname, 'pos.html'),
         waiter: path.resolve(__dirname, 'waiter.html'),
+        kitchen: path.resolve(__dirname, 'kitchen.html'),
+        print:  path.resolve(__dirname, 'print.html'),
       },
     },
     outDir: 'dist',

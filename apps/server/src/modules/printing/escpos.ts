@@ -113,3 +113,28 @@ export function formatRupees(paise: number): string {
   const paise2 = abs % 100;
   return `${neg ? '-' : ''}Rs.${rupees}.${String(paise2).padStart(2, '0')}`;
 }
+
+// ─── Ticket lines → ESC/POS text ─────────────────────────────────────────────
+
+import type { TicketLine } from './ticket';
+
+/** Normal (text) printing: the ticket lines as ESC/POS commands. */
+export function linesToEscPos(lines: TicketLine[], opts: { width: number; codePage: number }): Buffer {
+  const b = new EscPosBuilder(opts.width);
+  if (opts.codePage > 0) b.raw(Buffer.from([0x1b, 0x74, opts.codePage & 0xff])); // ESC t n
+  for (const l of lines) {
+    if (l.t === 'divider') b.divider();
+    else if (l.t === 'blank') b.lf(l.n ?? 1);
+    else if (l.t === 'cut') b.cut();
+    else {
+      if (l.big) b.raw(CMD.DOUBLE_HEIGHT);
+      if (l.bold || l.big) b.raw(CMD.BOLD_ON);
+      if (l.align === 'center') b.raw(CMD.ALIGN_CENTER);
+      b.line(l.text);
+      if (l.align === 'center') b.raw(CMD.ALIGN_LEFT);
+      if (l.bold || l.big) b.raw(CMD.BOLD_OFF);
+      if (l.big) b.raw(CMD.NORMAL_SIZE);
+    }
+  }
+  return b.get();
+}

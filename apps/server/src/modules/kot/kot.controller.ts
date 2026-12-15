@@ -7,6 +7,12 @@ import { JwtAuthGuard } from '../auth/guards';
 export class KotController {
   constructor(private readonly kot: KotService) {}
 
+  /** Kitchen screen: tickets not marked Ready yet */
+  @Get('open')
+  listOpen() {
+    return this.kot.listOpen();
+  }
+
   @Get('order/:orderId')
   listForOrder(@Param('orderId') orderId: string) {
     return this.kot.listKots(orderId);
@@ -15,6 +21,11 @@ export class KotController {
   @Get(':id')
   get(@Param('id') id: string) {
     return this.kot.getKot(id);
+  }
+
+  @Post(':id/ready')
+  ready(@Param('id') id: string) {
+    return this.kot.markReady(id);
   }
 
   @Post(':id/reprint')

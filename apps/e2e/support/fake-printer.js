@@ -22,21 +22,30 @@ let nextId = 1;
 const open = new Set();
 let tcp = null;
 
-/** Turn ESC/POS bytes into the text a person would read on the paper. */
+/** Turn ESC/POS bytes into the text a person would read on the paper (and note if it was a picture / was cut). */
 function decode(buf) {
   let out = '';
+  let cut = false;
+  let raster = false;
+  let rasterRows = 0;
   for (let i = 0; i < buf.length; i++) {
     const b = buf[i];
-    if (b === 0x1b) {              // ESC  @ | a n | E n | ! n | - n   (all 3 bytes, except ESC @ = 2)
+    if (b === 0x1b) {              // ESC  @ | a n | E n | ! n | - n | t n   (3 bytes, except ESC @ = 2)
       i += buf[i + 1] === 0x40 ? 1 : 2;
+    } else if (b === 0x1d && buf[i + 1] === 0x76) {     // GS v 0 m xL xH yL yH <data>  = a picture
+      const wBytes = buf[i + 4] + buf[i + 5] * 256;
+      const h = buf[i + 6] + buf[i + 7] * 256;
+      raster = true; rasterRows += h;
+      i += 7 + wBytes * h;
     } else if (b === 0x1d) {       // GS V m n  (cut) = 4 bytes
+      if (buf[i + 1] === 0x56) cut = true;
       i += 3;
     } else if (b === 0x0a || b >= 0x20) {
       out += String.fromCharCode(b);
     }
   }
   // utf8 text (e.g. ₹) – re-decode printable part properly
-  return Buffer.from(out, 'latin1').toString('utf8');
+  return { text: Buffer.from(out, 'latin1').toString('utf8'), cut, raster, rasterRows };
 }
 
 function startTcp() {
@@ -50,7 +59,8 @@ function startTcp() {
         done = true;
         open.delete(sock);
         if (chunks.length) {
-          const job = { id: nextId++, at: new Date().toISOString(), text: decode(Buffer.concat(chunks)) };
+          const raw = Buffer.concat(chunks);
+          const job = { id: nextId++, at: new Date().toISOString(), bytes: raw.length, ...decode(raw) };
           jobs.push(job);
           history.push(job);
         }

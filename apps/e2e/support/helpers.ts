@@ -4,38 +4,52 @@ import * as path from 'path';
 
 const CONTROL = 'http://127.0.0.1:9101';
 
-// ─── Fake network printer (TCP 9100) ─────────────────────────────────────────
+// ─── Fake network printers (printer A: TCP 9100, printer B: TCP 9102) ─────────
 
-export interface PrintedJob { id: number; at: string; text: string }
+export interface PrintedJob {
+  id: number; at: string; text: string;
+  /** the ticket was sent as a picture (GS v 0) */
+  raster: boolean; rasterRows: number;
+  /** the paper-cut command was received */
+  cut: boolean; bytes: number;
+}
 
-export const printer = {
-  async jobs(): Promise<PrintedJob[]> {
-    return (await fetch(`${CONTROL}/jobs`)).json() as Promise<PrintedJob[]>;
-  },
-  async history(): Promise<PrintedJob[]> {
-    return (await fetch(`${CONTROL}/history`)).json() as Promise<PrintedJob[]>;
-  },
-  async reset(): Promise<void> { await fetch(`${CONTROL}/reset`, { method: 'POST' }); },
-  async offline(): Promise<void> { await fetch(`${CONTROL}/offline`, { method: 'POST' }); },
-  async online(): Promise<void> { await fetch(`${CONTROL}/online`, { method: 'POST' }); },
+export function createPrinter(controlPort: number) {
+  const CONTROL = `http://127.0.0.1:${controlPort}`;
+  const self = {
+    async jobs(): Promise<PrintedJob[]> { return (await fetch(`${CONTROL}/jobs`)).json() as Promise<PrintedJob[]>; },
+    async history(): Promise<PrintedJob[]> { return (await fetch(`${CONTROL}/history`)).json() as Promise<PrintedJob[]>; },
+    async reset(): Promise<void> { await fetch(`${CONTROL}/reset`, { method: 'POST' }); },
+    async offline(): Promise<void> { await fetch(`${CONTROL}/offline`, { method: 'POST' }); },
+    async online(): Promise<void> { await fetch(`${CONTROL}/online`, { method: 'POST' }); },
 
-  /** Wait until a printed ticket matching the test appears on the fake printer's "paper". */
-  async waitFor(what: string, match: (text: string) => boolean, timeoutMs = 20_000): Promise<PrintedJob> {
-    let found: PrintedJob | undefined;
-    await expect.poll(async () => {
-      found = (await this.jobs()).find((j) => match(j.text));
-      return !!found;
-    }, { message: `printer should print: ${what}`, timeout: timeoutMs, intervals: [300] }).toBe(true);
-    return found!;
-  },
+    /** Wait until a printed ticket matching the test appears on the fake printer's "paper". */
+    async waitFor(what: string, match: (text: string, job: PrintedJob) => boolean, timeoutMs = 20_000): Promise<PrintedJob> {
+      let found: PrintedJob | undefined;
+      await expect.poll(async () => {
+        found = (await self.jobs()).find((j) => match(j.text, j));
+        return !!found;
+      }, { message: `printer should print: ${what}`, timeout: timeoutMs, intervals: [300] }).toBe(true);
+      return found!;
+    },
 
-  /** All KOT numbers printed so far (original KOTs only, not reprints), in print order. */
-  async kotNumbers(): Promise<number[]> {
-    return (await this.history())
-      .filter((j) => /--- KOT ---|CANCEL KOT/.test(j.text) && !/REPRINT/.test(j.text))
-      .map((j) => Number(/KOT #(\d+)/.exec(j.text)?.[1]));
-  },
-};
+    /** Everything that came out of this printer containing some text (never cleared). */
+    async everPrinted(match: (text: string) => boolean): Promise<PrintedJob[]> {
+      return (await self.history()).filter((j) => match(j.text));
+    },
+
+    /** All KOT numbers printed so far (original KOTs only, not reprints), in print order. */
+    async kotNumbers(): Promise<number[]> {
+      return (await self.history())
+        .filter((j) => /--- KOT ---|CANCEL KOT/.test(j.text) && !/REPRINT/.test(j.text))
+        .map((j) => Number(/KOT #(\d+)/.exec(j.text)?.[1]));
+    },
+  };
+  return self;
+}
+
+export const printer = createPrinter(9101);
+export const printerB = createPrinter(9103);
 
 // ─── Money helpers (same rules as the server: paise, GST on discounted amount, round to rupee) ───
 
@@ -91,4 +105,56 @@ export async function waiterOrder(page: Page, table: string, items: { name: stri
 export function serverLog(): string {
   const f = path.join(__dirname, 'server.log');
   return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '';
+}
+
+// ─── Printer Setup screen helpers (Admin → Printers) ─────────────────────────
+
+export interface SlotInput {
+  connection?: 'network' | 'windows' | 'serial' | 'browser' | 'screen';
+  host?: string; port?: number; paper?: '58' | '80' | 'a4';
+  style?: 'text' | 'picture'; rupeeAsRs?: boolean; auto?: boolean;
+}
+
+export async function openPrinterSetup(page: Page): Promise<void> {
+  await page.goto('/admin/printers');
+  await expect(page.getByRole('heading', { name: 'Printer Setup' })).toBeVisible();
+  await expect(page.getByTestId('kitchen-connection')).toBeVisible();
+}
+
+export async function fillSlot(page: Page, id: string, o: SlotInput): Promise<void> {
+  if (o.connection) await page.getByTestId(`${id}-connection`).selectOption(o.connection);
+  if (o.host !== undefined) await page.getByTestId(`${id}-host`).fill(o.host);
+  if (o.port !== undefined) await page.getByTestId(`${id}-port`).fill(String(o.port));
+  if (o.paper) await page.getByTestId(`${id}-paper`).selectOption(o.paper);
+  if (o.style) await page.getByTestId(`${id}-style-${o.style}`).check();
+  if (o.rupeeAsRs !== undefined) await page.getByTestId(`${id}-rs`).setChecked(o.rupeeAsRs);
+  if (o.auto !== undefined) await page.getByTestId(`${id}-auto`).setChecked(o.auto);
+}
+
+export async function savePrinters(page: Page): Promise<void> {
+  await page.getByTestId('save-printers').click();
+  await expect(page.getByText('Printer setup saved').last()).toBeVisible();
+}
+
+/** Put the printers back to "one network printer (A), 80 mm, normal text" – the starting point of every printer test. */
+export async function resetPrintersToBaseline(page: Page): Promise<void> {
+  await openPrinterSetup(page);
+  await page.getByTestId('same-for-both').setChecked(true);
+  await fillSlot(page, 'kitchen', { connection: 'network', host: '127.0.0.1', port: 9100, paper: '80', style: 'text', rupeeAsRs: true });
+  // remove any stations
+  while (await page.getByTestId('station-card-0').count()) {
+    await page.getByTestId('station-card-0').getByRole('button', { name: 'Remove' }).click();
+  }
+  await savePrinters(page);
+}
+
+/** Run at the start of a spec file so one spec never depends on how the previous one ended. */
+export async function baselineBeforeAll(browser: Browser): Promise<void> {
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  await login(page, 'admin', 'Admin', '0000');
+  await resetPrintersToBaseline(page);
+  await printer.reset();
+  await printerB.reset();
+  await ctx.close();
 }
