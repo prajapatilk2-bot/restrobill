@@ -42,6 +42,17 @@ jobs:
       - name: Server unit tests (KOT numbering restarts each day)
         run: pnpm --filter @restrobill/server test
 
+      - name: printer-check.ps1 runs (PowerShell; network test against a fake printer)
+        shell: bash
+        run: |
+          node apps/e2e/support/fake-printer.js &
+          sleep 1
+          mkdir -p "$HOME/Desktop"
+          printf '\n127.0.0.1\nY\n' | pwsh -NoProfile -File scripts/printer-check.ps1
+          grep -q "PRINTED (paper came out)" "$HOME/Desktop/printer-check-result.txt"
+          curl -s http://127.0.0.1:9101/jobs | grep -q '"cut":true'
+          kill %1
+
       - name: Install the browser
         run: pnpm --filter @restrobill/e2e exec playwright install --with-deps chromium
 
