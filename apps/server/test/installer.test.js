@@ -257,7 +257,7 @@ test('service install uses the right NSSM settings: auto start, restart after a 
   const ctl = new NssmServiceCtl('C:\\RB\\tools\\nssm.exe', run);
   await ctl.install({ nodeExe: 'C:\\RB\\node\\node.exe', script: 'C:\\RB\\app\\main.js', appDir: 'C:\\RB\\app', dataDir: 'C:\\ProgramData\\RestroBill', logDir: 'C:\\ProgramData\\RestroBill\\logs' });
   const all = cmds.join('\n');
-  assert.match(all, /nssm\.exe install RestroBill C:\\RB\\node\\node\.exe C:\\RB\\app\\main\.js/);
+  assert.match(all, /nssm\.exe install RestroBill C:\\RB\\node\\node\.exe "C:\\RB\\app\\main\.js"/);   \/\/ quoted: paths with spaces such as "Program Files" must survive
   assert.match(all, /set RestroBill Start SERVICE_AUTO_START/);
   assert.match(all, /set RestroBill AppExit Default Restart/);
   assert.match(all, /set RestroBill AppEnvironmentExtra DATA_DIR=C:\\ProgramData\\RestroBill RESTROBILL_INSTALLED=1/);

@@ -64,7 +64,8 @@ export class NssmServiceCtl implements ServiceCtl {
 
   async install(spec: ServiceSpec): Promise<void> {
     if ((await this.status()) !== 'missing') await this.remove();
-    await this.nssmCmd('install', SERVICE_NAME, spec.nodeExe, spec.script);
+    // NSSM stores the parameters as one raw command line, so a path with spaces ("Program Files") MUST be quoted
+    await this.nssmCmd('install', SERVICE_NAME, spec.nodeExe, `"${spec.script}"`);
     const set = (k: string, ...v: string[]) => this.nssmCmd('set', SERVICE_NAME, k, ...v);
     await set('AppDirectory', spec.appDir);
     await set('DisplayName', 'RestroBill');
