@@ -15,6 +15,7 @@ import { PaymentsModule } from './modules/payments/payments.module';
 import { WhatsappModule } from './modules/whatsapp/whatsapp.module';
 import { StatusModule } from './modules/status/status.module';
 import { RealtimeModule } from './modules/realtime/realtime.module';
+import { SyncModule } from './modules/sync/sync.module';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { RealtimeModule } from './modules/realtime/realtime.module';
     WhatsappModule,
     StatusModule,
     RealtimeModule,
+    SyncModule,
   ],
 })
 export class AppModule {}

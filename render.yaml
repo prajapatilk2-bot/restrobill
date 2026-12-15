@@ -1,0 +1,24 @@
+# Render Blueprint for the RestroBill cloud copy (free plan).
+# Nothing here is written to disk at run time: Render's free plan forgets local files.
+# All data lives in the Neon PostgreSQL database named by DATABASE_URL.
+services:
+  - type: web
+    name: restrobill-cloud
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: corepack enable && pnpm install --frozen-lockfile --filter "@restrobill/cloud..." && pnpm --filter @restrobill/shared build && pnpm --filter @restrobill/cloud build
+    startCommand: node apps/cloud/dist/main.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: PNPM_NO_RELEASE_AGE_POLICY
+        value: "true"
+      # You paste the Neon connection string here yourself, in the Render page (never in chat).
+      - key: DATABASE_URL
+        sync: false
+      # Render invents this for you. You read it once in the Render dashboard to create your owner login,
+      # then delete it to switch "create a restaurant" off.
+      - key: SETUP_KEY
+        generateValue: true

@@ -8,6 +8,106 @@ export interface Migration {
   sql: string;
 }
 
+// ─── Migration 004 helpers ───────────────────────────────────────────────────
+// Change capture is done by SQLite triggers so that EVERY write path (including
+// ones that never emitted a domain event) lands in sync_outbox inside the same
+// transaction as the data change. Triggers only fire while sync_flags.paired = 1,
+// so an unpaired PC pays no cost.
+
+interface TriggerSpec {
+  table: string;
+  entity: string;
+  /** SQL expression for the entity id, using NEW. / OLD. */
+  id: (row: 'NEW' | 'OLD') => string;
+  ops: ('INSERT' | 'UPDATE' | 'DELETE')[];
+  /** DELETE of the row is a delete of the entity itself (else the parent is re-sent) */
+  deleteIsTombstone?: boolean;
+}
+
+const SYNC_TRIGGERS: TriggerSpec[] = [
+  { table: 'restaurant_settings', entity: 'settings', id: (r) => `CAST(${r}.id AS TEXT)`, ops: ['INSERT', 'UPDATE'] },
+  { table: 'users', entity: 'user', id: (r) => `${r}.id`, ops: ['INSERT', 'UPDATE'] },
+  { table: 'restaurant_tables', entity: 'table', id: (r) => `${r}.id`, ops: ['INSERT', 'UPDATE', 'DELETE'], deleteIsTombstone: true },
+  { table: 'menu_categories', entity: 'menu_category', id: (r) => `${r}.id`, ops: ['INSERT', 'UPDATE'] },
+  { table: 'menu_items', entity: 'menu_item', id: (r) => `${r}.id`, ops: ['INSERT', 'UPDATE'] },
+  { table: 'menu_variants', entity: 'menu_item', id: (r) => `${r}.item_id`, ops: ['INSERT', 'UPDATE', 'DELETE'] },
+  { table: 'menu_addons', entity: 'menu_item', id: (r) => `${r}.item_id`, ops: ['INSERT', 'UPDATE', 'DELETE'] },
+  { table: 'orders', entity: 'order', id: (r) => `${r}.id`, ops: ['INSERT', 'UPDATE'] },
+  { table: 'order_items', entity: 'order', id: (r) => `${r}.order_id`, ops: ['INSERT', 'UPDATE'] },
+  {
+    table: 'order_item_addons', entity: 'order',
+    id: (r) => `(SELECT order_id FROM order_items WHERE id = ${r}.order_item_id)`,
+    ops: ['INSERT', 'UPDATE'],
+  },
+  { table: 'kots', entity: 'kot', id: (r) => `${r}.id`, ops: ['INSERT', 'UPDATE'] },
+  { table: 'kot_items', entity: 'kot', id: (r) => `${r}.kot_id`, ops: ['INSERT', 'UPDATE'] },
+  { table: 'bills', entity: 'bill', id: (r) => `${r}.id`, ops: ['INSERT', 'UPDATE'] },
+  { table: 'bill_items', entity: 'bill', id: (r) => `${r}.bill_id`, ops: ['INSERT', 'UPDATE'] },
+  { table: 'bill_audit', entity: 'bill', id: (r) => `${r}.bill_id`, ops: ['INSERT'] },
+  { table: 'payments', entity: 'payment', id: (r) => `${r}.id`, ops: ['INSERT', 'UPDATE'] },
+  { table: 'payment_audit', entity: 'payment', id: (r) => `${r}.payment_id`, ops: ['INSERT'] },
+];
+
+function buildCloudSyncMigration(): string {
+  const parts: string[] = [`
+    -- Sync switches. paired=1 turns change capture on. applying_cloud=1 marks
+    -- writes made while applying a cloud config change (so they are not mistaken
+    -- for local edits when checking conflicts).
+    CREATE TABLE IF NOT EXISTS sync_flags (
+      id             INTEGER PRIMARY KEY CHECK (id = 1),
+      paired         INTEGER NOT NULL DEFAULT 0,
+      applying_cloud INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT OR IGNORE INTO sync_flags (id) VALUES (1);
+
+    -- Ordered change log. One row = "this entity changed"; the full document is
+    -- read from the live tables when sending. seq is never reused (AUTOINCREMENT).
+    CREATE TABLE IF NOT EXISTS sync_outbox (
+      seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+      entity     TEXT    NOT NULL,
+      entity_id  TEXT    NOT NULL,
+      op         TEXT    NOT NULL DEFAULT 'upsert' CHECK (op IN ('upsert','delete')),
+      origin     INTEGER NOT NULL DEFAULT 0,
+      changed_at TEXT    NOT NULL,
+      status     TEXT    NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','dead')),
+      attempts   INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      sent_at    TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_sync_outbox_status ON sync_outbox(status, seq);
+    CREATE INDEX IF NOT EXISTS idx_sync_outbox_entity ON sync_outbox(entity, entity_id, seq);
+
+    -- Cloud config changes (menu/settings) already handled here, by cloud version.
+    CREATE TABLE IF NOT EXISTS cloud_config_applied (
+      version    INTEGER PRIMARY KEY,
+      entity     TEXT NOT NULL,
+      entity_id  TEXT NOT NULL,
+      status     TEXT NOT NULL CHECK (status IN ('applied','rejected')),
+      reason     TEXT,
+      applied_at TEXT NOT NULL,
+      reported   INTEGER NOT NULL DEFAULT 0
+    );
+  `];
+
+  for (const t of SYNC_TRIGGERS) {
+    for (const op of t.ops) {
+      const row = op === 'DELETE' ? 'OLD' : 'NEW';
+      const tombstone = op === 'DELETE' && t.deleteIsTombstone;
+      parts.push(`
+    CREATE TRIGGER IF NOT EXISTS trg_sync_${t.table}_${op.toLowerCase()}
+    AFTER ${op} ON ${t.table}
+    WHEN (SELECT paired FROM sync_flags WHERE id = 1) = 1
+    BEGIN
+      INSERT INTO sync_outbox (entity, entity_id, op, origin, changed_at)
+      VALUES ('${t.entity}', ${t.id(row)}, '${tombstone ? 'delete' : 'upsert'}',
+              (SELECT applying_cloud FROM sync_flags WHERE id = 1),
+              strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;`);
+    }
+  }
+  return parts.join('\n');
+}
+
 export const ALL_MIGRATIONS: Migration[] = [
   {
     name: '001_initial_schema',
@@ -352,5 +452,9 @@ export const ALL_MIGRATIONS: Migration[] = [
       -- Windows USB printer name (as shown in Devices and Printers, e.g. "EPSON TM-T82")
       ALTER TABLE restaurant_settings ADD COLUMN printer_name TEXT NOT NULL DEFAULT '';
     `,
+  },
+  {
+    name: '004_cloud_sync',
+    sql: buildCloudSyncMigration(),
   },
 ];
