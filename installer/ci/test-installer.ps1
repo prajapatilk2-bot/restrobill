@@ -103,10 +103,10 @@ Assert (Test-Path 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\RestroBi
 Section '3. Working data (what an upgrade must keep)'
 $tok = Login '0000'
 Api POST '/api/menu/categories' @{ name = 'Keep Me' } $tok | Out-Null
-$me = Api GET '/api/auth/me' $tok
+$me = Api GET '/api/auth/me' $null $tok
 Api PATCH '/api/auth/me/pin' @{ newPin = '4821' } $tok | Out-Null
 $tok = Login '4821'
-Assert (((Api GET '/api/menu/categories' $tok) | Where-Object { $_.name -eq 'Keep Me' })) 'created a menu category and changed the admin PIN'
+Assert (((Api GET '/api/menu/categories' $null $tok) | Where-Object { $_.name -eq 'Keep Me' })) 'created a menu category and changed the admin PIN'
 $info = Api GET '/api/setup/info'
 Assert ($info.needsSetup -eq $false) 'setup info says the wizard is finished after the PIN change'
 
@@ -133,7 +133,7 @@ Silent-Install $SetupV2 "$env:RUNNER_TEMP\setup-v2.log"
 Wait-Until { (Get-Service RestroBill).Status -eq 'Running' -and (Http-Code '/api/status') -eq 200 } 120 'service after upgrade'
 Assert ((Api GET '/api/setup/info').version -eq '1.0.1') 'version is now 1.0.1'
 $tok = Login '4821'
-Assert (((Api GET '/api/menu/categories' $tok) | Where-Object { $_.name -eq 'Keep Me' })) 'upgrade kept the data (menu category and the new PIN)'
+Assert (((Api GET '/api/menu/categories' $null $tok) | Where-Object { $_.name -eq 'Keep Me' })) 'upgrade kept the data (menu category and the new PIN)'
 $secret2 = ([regex]::Match((Get-Content "$data\.env" -Raw), 'JWT_SECRET=(\S+)')).Groups[1].Value
 Assert ($secret2 -eq $secret1) 'upgrade kept the same secret'
 Assert ((Get-Port) -eq $port) 'upgrade kept the same port'
@@ -157,7 +157,7 @@ try {
   Wait-Until { (Api GET '/api/setup/info').version -eq '1.0.2' } 400 'version 1.0.2 after "Update now"'
   Pass 'Update now installed version 1.0.2 by itself'
   $tok = Login '4821'
-  Assert (((Api GET '/api/menu/categories' $tok) | Where-Object { $_.name -eq 'Keep Me' })) 'data is intact after the update'
+  Assert (((Api GET '/api/menu/categories' $null $tok) | Where-Object { $_.name -eq 'Keep Me' })) 'data is intact after the update'
   $res = Get-Content "$data\updates\update-result.json" -Raw | ConvertFrom-Json
   Assert ($res.ok -eq $true) 'update result file says ok'
   Assert ((Get-ChildItem "$data\backups" -Directory -Filter 'pre-update-*').Count -ge 1) 'the data was backed up before the update'
@@ -173,8 +173,8 @@ try {
   Wait-Until { (Get-Service RestroBill).Status -eq 'Running' -and (Http-Code '/api/status') -eq 200 } 180 'old version running again'
   Assert ((Api GET '/api/setup/info').version -eq '1.0.2') 'RestroBill is back on 1.0.2 and answering'
   $tok = Login '4821'
-  Assert (((Api GET '/api/menu/categories' $tok) | Where-Object { $_.name -eq 'Keep Me' })) 'data is intact after the rollback'
-  $up = Api GET '/api/system/update' $tok
+  Assert (((Api GET '/api/menu/categories' $null $tok) | Where-Object { $_.name -eq 'Keep Me' })) 'data is intact after the rollback'
+  $up = Api GET '/api/system/update' $null $tok
   Assert ($up.lastResult.rolledBack -eq $true) 'Admin → System shows that the update was rolled back'
 } finally {
   Stop-Process -Id $web.Id -Force -ErrorAction SilentlyContinue
@@ -192,7 +192,7 @@ Assert (Test-Path "$data\.env") 'uninstall KEPT the secrets file'
 Silent-Install $SetupV2 "$env:RUNNER_TEMP\setup-v2b.log"
 Wait-Until { (Get-Service RestroBill).Status -eq 'Running' -and (Http-Code '/api/status') -eq 200 } 120 'service after re-install'
 $tok = Login '4821'
-Assert (((Api GET '/api/menu/categories' $tok) | Where-Object { $_.name -eq 'Keep Me' })) 'a re-install found the old data again'
+Assert (((Api GET '/api/menu/categories' $null $tok) | Where-Object { $_.name -eq 'Keep Me' })) 'a re-install found the old data again'
 Silent-Uninstall @('/DELETEDATA')
 Assert (-not (Test-Path $data)) 'uninstall with /DELETEDATA removed the data too'
 
