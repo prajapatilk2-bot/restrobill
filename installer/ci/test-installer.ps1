@@ -19,7 +19,21 @@ $cli  = "$prog\app\apps\server\dist\installer\cli.js"
 $lines = New-Object System.Collections.Generic.List[string]
 
 function Pass($msg) { Write-Host "PASSED: $msg"; $script:lines.Add("PASSED: $msg") }
-function Assert($cond, $msg) { if (-not $cond) { $script:lines.Add("FAILED: $msg"); $script:lines | Set-Content $Report; throw "FAILED: $msg" } else { Pass $msg } }
+function Dump-Diagnostics {
+  Write-Host "`n----- DIAGNOSTICS -----"
+  foreach ($f in "$data\install-result.json", "$data\config.json") { if (Test-Path $f) { Write-Host "# $f"; Get-Content $f -Raw | Write-Host } }
+  foreach ($f in 'restrobill-error.log', 'restrobill.log') { $p = "$data\logs\$f"; if (Test-Path $p) { Write-Host "# $p (last 60 lines)"; Get-Content $p -Tail 60 | Write-Host } else { Write-Host "# (no $p)" } }
+  Write-Host '# sc query'; & sc.exe query RestroBill 2>&1 | Write-Host
+  Write-Host '# sc qc'; & sc.exe qc RestroBill 2>&1 | Write-Host
+  if (Test-Path "$prog\tools\nssm.exe") { Write-Host '# nssm dump'; foreach ($k in 'Application', 'AppParameters', 'AppDirectory', 'AppEnvironmentExtra', 'AppStdout') { Write-Host "$k = $(& "$prog\tools\nssm.exe" get RestroBill $k 2>&1)" } }
+  Write-Host '# listening ports'; (Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -ge 3000 -and $_.LocalPort -le 3040 } | Select-Object LocalPort, OwningProcess | Out-String) | Write-Host
+  Write-Host '# data folder'; Get-ChildItem $data -Force -ErrorAction SilentlyContinue | Select-Object Name, Length | Out-String | Write-Host
+  Write-Host '# program folder'; Get-ChildItem $prog -ErrorAction SilentlyContinue | Select-Object Name | Out-String | Write-Host
+  Write-Host '# try to start the server by hand for 8 seconds'
+  if (Test-Path $node) { $env:DATA_DIR = $data; $env:RESTROBILL_INSTALLED = '1'; $pr = Start-Process -FilePath $node -ArgumentList "`"$prog\app\apps\server\dist\main.js`"" -RedirectStandardOutput "$env:RUNNER_TEMP\hand.out" -RedirectStandardError "$env:RUNNER_TEMP\hand.err" -PassThru -WindowStyle Hidden; Start-Sleep 8; Get-Content "$env:RUNNER_TEMP\hand.out", "$env:RUNNER_TEMP\hand.err" -Tail 40 -ErrorAction SilentlyContinue | Write-Host; Stop-Process -Id $pr.Id -Force -ErrorAction SilentlyContinue }
+  Write-Host "----- END DIAGNOSTICS -----`n"
+}
+function Assert($cond, $msg) { if (-not $cond) { $script:lines.Add("FAILED: $msg"); $script:lines | Set-Content $Report; Dump-Diagnostics; throw "FAILED: $msg" } else { Pass $msg } }
 function Section($t) { Write-Host "`n=== $t ==="; $script:lines.Add("`n=== $t ===") }
 
 function Get-Port { (Get-Content "$data\config.json" -Raw | ConvertFrom-Json).port }

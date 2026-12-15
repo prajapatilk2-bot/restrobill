@@ -68,15 +68,23 @@ jobs:
         shell: pwsh
         run: ./installer/ci/test-installer.ps1 -SetupV1 "$PWD\dist-installer\v1\RestroBill-Setup.exe" -SetupV2 "$PWD\dist-installer\v2\RestroBill-Setup.exe" -UpdatesDir "$PWD\dist-installer\updates" -Report "$PWD\installer-test-report.txt"
 
+      - name: Collect the logs
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force ci-logs | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\setup-*.log" ci-logs -ErrorAction SilentlyContinue
+          Copy-Item 'C:\ProgramData\RestroBill\logs' ci-logs\service-logs -Recurse -ErrorAction SilentlyContinue
+          Copy-Item 'C:\ProgramData\RestroBill\updates\updater.log' ci-logs -ErrorAction SilentlyContinue
+          Copy-Item 'C:\ProgramData\RestroBill\install-result.json' ci-logs -ErrorAction SilentlyContinue
+          Copy-Item installer-test-report.txt ci-logs -ErrorAction SilentlyContinue
+
       - name: Keep the logs and the installer
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: installer-test
           path: |
-            installer-test-report.txt
-            ${{ runner.temp }}/setup-*.log
-            C:/ProgramData/RestroBill/logs
-            C:/ProgramData/RestroBill/updates/updater.log
+            ci-logs
             dist-installer/v2/RestroBill-Setup.exe
           if-no-files-found: ignore
