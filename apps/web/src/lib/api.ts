@@ -49,6 +49,7 @@ async function request<T>(
 const get  = <T>(path: string, signal?: AbortSignal) => request<T>('GET', path, undefined, signal);
 const post = <T>(path: string, body?: unknown)        => request<T>('POST', path, body);
 const patch = <T>(path: string, body?: unknown)       => request<T>('PATCH', path, body);
+const put   = <T>(path: string, body?: unknown)       => request<T>('PUT', path, body);
 const del  = <T>(path: string)                        => request<T>('DELETE', path);
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
@@ -201,6 +202,47 @@ export const whatsapp = {
   send: (billId: string, mobile: string, type: 'bill' | 'receipt') =>
     post('/whatsapp/send', { billId, mobile, type }),
   disconnect: () => post<{ disconnected: boolean }>('/whatsapp/disconnect', {}),
+};
+
+// ─── Cloud sync (admin only) ──────────────────────────────────────────────────
+
+export interface CloudSyncStatus {
+  paired: boolean;
+  state: 'not_paired' | 'blocked' | 'syncing' | 'retrying' | 'pending' | 'synced';
+  cloudUrl: string | null;
+  restaurantName: string | null;
+  pendingChanges: number;
+  oldestPendingAt: string | null;
+  deadLetters: number;
+  lastSuccessAt: string | null;
+  lastAttemptAt: string | null;
+  lastError: string | null;
+  consecutiveFailures: number;
+  nextRunAt: string | null;
+  intervalMinutes: number;
+  rejectedByCloudConfig: number;
+}
+export interface CloudBackupStatus {
+  passwordSet: boolean;
+  lastBackupAt: string | null;
+  lastBackupOk: boolean | null;
+  lastError: string | null;
+  files: { name: string; bytes: number; modifiedAt: string }[];
+}
+export interface CloudDeadLetter {
+  entity: string; entityId: string; reason: string | null; lastSeq: number; changedAt: string;
+}
+
+export const cloudSync = {
+  status: () => get<{ sync: CloudSyncStatus; backup: CloudBackupStatus }>('/sync/status'),
+  pair: (cloudUrl: string, code: string) => post<CloudSyncStatus>('/sync/pair', { cloudUrl, code }),
+  unpair: () => post<CloudSyncStatus>('/sync/unpair', {}),
+  now: () => post<CloudSyncStatus>('/sync/now', {}),
+  setInterval: (intervalMinutes: number) => put<CloudSyncStatus>('/sync/settings', { intervalMinutes }),
+  deadLetters: () => get<CloudDeadLetter[]>('/sync/dead-letters'),
+  retryDeadLetters: () => post<{ requeued: number }>('/sync/dead-letters/retry', {}),
+  setBackupPassword: (password: string) => put<CloudBackupStatus>('/sync/backup/password', { password }),
+  backupNow: () => post<CloudBackupStatus>('/sync/backup/now', {}),
 };
 
 // ─── Formatting helpers (paise → display) ─────────────────────────────────────
