@@ -6,7 +6,7 @@
 import type {
   User, RestaurantSettings, RestaurantTable, MenuCategory, MenuItem,
   Order, Bill, Payment, KotTicket, PrintJob, SystemStatus, AuthLoginResponse,
-  WhatsAppQueueItem,
+  WhatsAppQueueItem, PrinterSetup, PrintHealth, PrintJobDoc,
 } from '@restrobill/shared';
 
 const BASE = '/api';
@@ -144,6 +144,9 @@ export const orders = {
 export const kots = {
   listForOrder: (orderId: string) => get<KotTicket[]>(`/kots/order/${orderId}`),
   reprint: (kotId: string) => post(`/kots/${kotId}/reprint`),
+  /** Kitchen screen: tickets not marked Ready yet */
+  listOpen: () => get<KotTicket[]>('/kots/open'),
+  markReady: (kotId: string) => post<KotTicket>(`/kots/${kotId}/ready`, {}),
 };
 
 // ─── Billing ──────────────────────────────────────────────────────────────────
@@ -189,10 +192,28 @@ export const payments = {
 
 // ─── Print ────────────────────────────────────────────────────────────────────
 
+export interface TestSlotResult { ok: boolean; message: string; mode: 'printer' | 'browser' | 'screen'; jobId?: string }
+export interface BrowserWaitingJob { id: string; type: string; auto: boolean; slot: string | null; label: string | null; createdAt: string }
+
 export const printing = {
   listJobs: (limit?: number) => get<PrintJob[]>(`/print/jobs${limit ? `?limit=${limit}` : ''}`),
-  testPrint: () => post<{ jobId: string; bytes: string }>('/print/test'),
+  testPrint: () => post<PrintJob>('/print/test'),
   retry: (id: string) => post(`/print/jobs/${id}/retry`),
+  health: () => get<PrintHealth>('/print/health'),
+  // browser printing
+  jobDoc: (id: string) => get<PrintJobDoc>(`/print/jobs/${id}/doc`),
+  browserWaiting: () => get<BrowserWaitingJob[]>('/print/browser-waiting'),
+  claim: (id: string) => post<{ claimed: boolean }>(`/print/jobs/${id}/claim`, {}),
+  browserPrinted: (id: string) => post<PrintJob>(`/print/jobs/${id}/browser-printed`, {}),
+  toBrowser: (id: string) => post<PrintJob>(`/print/jobs/${id}/browser`, {}),
+  slotToBrowser: (slot: string) => post<PrintJob[]>(`/print/slots/${encodeURIComponent(slot)}/browser`, {}),
+  // Printer Setup (admin)
+  getSetup: () => get<{ setup: PrinterSetup; configured: boolean }>('/print/setup'),
+  saveSetup: (setup: PrinterSetup) => put<{ setup: PrinterSetup; configured: boolean }>('/print/setup', setup),
+  windowsPrinters: () => get<{ supported: boolean; printers: { name: string; driver: string; port: string; status: string }[]; message: string }>('/print/windows-printers'),
+  comPorts: () => get<{ ports: { port: string; name: string }[]; message: string }>('/print/com-ports'),
+  scan: () => post<{ found: { host: string; port: number; where: string }[]; scanned: number }>('/print/scan', {}),
+  testSlot: (slot: unknown, label: string) => post<TestSlotResult>('/print/test-slot', { slot, label }),
 };
 
 // ─── Status ───────────────────────────────────────────────────────────────────
@@ -257,7 +278,7 @@ export const cloudSync = {
 
 export interface SetupInfo {
   version: string; installed: boolean; needsSetup: boolean; restaurantName: string; port: number;
-  addresses: string[]; urls: { admin: string; pos: string; waiter: string }; waiterQr: string;
+  addresses: string[]; urls: { admin: string; pos: string; waiter: string; kitchen: string }; waiterQr: string;
 }
 export const setupApi = { info: () => get<SetupInfo>('/setup/info') };
 

@@ -14,6 +14,7 @@ export type DomainEventName =
   | 'order.completed'
   | 'order.cancelled'
   | 'kot.created'
+  | 'kot.ready'
   | 'print_job.queued'
   | 'print_job.done'
   | 'print_job.failed'

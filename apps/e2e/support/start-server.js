@@ -25,6 +25,11 @@ const child = spawn(process.execPath, [path.join(repo, 'apps/server/dist/main.js
     PORT: process.env.E2E_PORT || '3100',
     JWT_SECRET: 'e2e-test-secret-not-for-production',
     SYNC_DISABLED: '1',
+    // retry failed prints every 3 s (30 s in real life) so the tests do not wait long
+    PRINT_RETRY_MS: '3000',
+    // pretend this is a Windows PC with these printers / COM ports, so the pickers can be tested on Linux.
+    // Nothing is sent to the real Windows print spooler in tests.
+    RESTROBILL_PRINTER_SIMULATE: '1',
   },
 });
 for (const stream of [child.stdout, child.stderr]) {

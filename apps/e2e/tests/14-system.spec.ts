@@ -1,5 +1,5 @@
 /**
- * Part 8 – the System screen: version, Back up now, Restore (asks first), update card.
+ * Part 14 – the System screen: version, Back up now, Restore (asks first), update card.
  */
 import { test, expect } from '@playwright/test';
 import { login } from '../support/helpers';

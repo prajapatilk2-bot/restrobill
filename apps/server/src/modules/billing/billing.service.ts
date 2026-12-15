@@ -12,7 +12,7 @@ import { EventsService } from '../events/events.service';
 import { SettingsService } from '../settings/settings.service';
 import { PrintingService } from '../printing/printing.service';
 import { OrdersService } from '../orders/orders.service';
-import { EscPosBuilder, formatRupees } from '../printing/escpos';
+import { formatMoney } from '../printing/ticket';
 import { calculatePricing } from '@restrobill/shared';
 import type { Bill, BillItem, Payment, DiscountType } from '@restrobill/shared';
 
@@ -238,7 +238,7 @@ export class BillingService {
       });
     });
 
-    this.logger.log(`Bill created: ${billNumber} (${formatRupees(pricing.grandTotal)})`);
+    this.logger.log(`Bill created: ${billNumber} (${formatMoney(pricing.grandTotal, true)})`);
     return this.getBill(billId);
   }
 
@@ -419,9 +419,7 @@ export class BillingService {
 
   async printBill(billId: string, isReprint = false): Promise<void> {
     const bill = this.getBill(billId);
-    const s = this.settings.get();
-    const bytes = this.buildBillBytes(bill, s, isReprint);
-    await this.printing.queueJob('bill', billId, { billId }, bytes);
+    await this.printing.queueDoc('bill', 'bill', billId, { kind: 'bill', shop: this.printing.shop(), bill, reprint: isReprint });
   }
 
   // ─── Queries ──────────────────────────────────────────────────────────────
@@ -506,82 +504,6 @@ export class BillingService {
     }
 
     return `INV-${fy}-${String(fy + 1).slice(2)}-${String(next).padStart(4, '0')}`;
-  }
-
-  // ─── ESC/POS bill ─────────────────────────────────────────────────────────
-
-  private buildBillBytes(
-    bill: Bill,
-    s: ReturnType<SettingsService['get']>,
-    isReprint: boolean,
-  ): Buffer {
-    const b = new EscPosBuilder(s.printerWidth);
-
-    if (isReprint) b.boldCenter('** DUPLICATE **').lf();
-
-    b.bigCenter(s.restaurantName);
-    if (s.address) b.center(s.address);
-    if (s.phone) b.center(`Ph: ${s.phone}`);
-    if (s.gstin) b.center(`GSTIN: ${s.gstin}`);
-    b.divider();
-
-    b.twoCol('Bill No:', bill.billNumber);
-    b.twoCol('Date:', new Date(bill.createdAt).toLocaleString('en-IN', { timeZone: s.timezone }));
-    if (bill.tableName) b.twoCol('Table:', bill.tableName);
-    if (bill.customerName) b.twoCol('Customer:', bill.customerName);
-    b.divider();
-
-    // Header
-    const col = s.printerWidth;
-    b.line(`${'Item'.padEnd(col - 14)} ${'Qty'.padEnd(5)} ${'Amt'.padStart(7)}`);
-    b.divider();
-
-    for (const item of bill.items) {
-      const name = item.variantName ? `${item.itemName} (${item.variantName})` : item.itemName;
-      b.itemRow(item.quantity, name, formatRupees(item.lineTotal));
-    }
-
-    b.divider();
-    b.twoCol('Subtotal:', formatRupees(bill.subtotal));
-
-    if (bill.discountAmount > 0) {
-      const discLabel = bill.discountNote ? `Discount (${bill.discountNote}):` : 'Discount:';
-      b.twoCol(discLabel, `-${formatRupees(bill.discountAmount)}`);
-    }
-
-    b.twoCol(`CGST (${(bill.items[0]?.cgstRate ?? 250) / 100}%):`, formatRupees(bill.cgstAmount));
-    b.twoCol(`SGST (${(bill.items[0]?.sgstRate ?? 250) / 100}%):`, formatRupees(bill.sgstAmount));
-
-    if (bill.serviceChargeAmount > 0) {
-      b.twoCol('Service Charge:', formatRupees(bill.serviceChargeAmount));
-    }
-    if (bill.roundOff !== 0) {
-      b.twoCol('Round Off:', formatRupees(bill.roundOff));
-    }
-
-    b.divider();
-    b.raw(require('../printing/escpos').CMD.BOLD_ON);
-    b.twoCol('TOTAL:', formatRupees(bill.grandTotal));
-    b.raw(require('../printing/escpos').CMD.BOLD_OFF);
-    b.divider();
-
-    for (const pay of bill.payments) {
-      if (pay.status === 'confirmed') {
-        b.twoCol(`Paid (${pay.method.toUpperCase()}):`, formatRupees(pay.amount));
-      }
-    }
-
-    b.lf();
-    b.center('Thank you, visit again!');
-    b.lf();
-
-    // UPI QR hint
-    if (s.upiId) {
-      b.center(`UPI: ${s.upiId}`);
-    }
-
-    b.cut();
-    return b.get();
   }
 
   // ─── Mappers ─────────────────────────────────────────────────────────────

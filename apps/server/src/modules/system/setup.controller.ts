@@ -37,7 +37,7 @@ export class SetupController {
       restaurantName: this.settings.get().restaurantName,
       port,
       addresses: ips,
-      urls: { admin: `${base}/admin`, pos: `${base}/pos`, waiter: waiterUrl },
+      urls: { admin: `${base}/admin`, pos: `${base}/pos`, waiter: waiterUrl, kitchen: `${base}/kitchen` },
       waiterQr: await QRCode.toDataURL(waiterUrl, { errorCorrectionLevel: 'M', width: 320, margin: 2 }),
     };
   }

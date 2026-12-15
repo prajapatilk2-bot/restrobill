@@ -51,7 +51,8 @@ export class DoctorController {
     const job = await this.printing.testPrint();
     for (let i = 0; i < 16; i++) {
       await new Promise((r) => setTimeout(r, 500));
-      const j = this.printing.getJob(job.jobId);
+      const j = this.printing.getJob(job.id);
+      if (j.waitingForBrowser) return { ok: true, message: 'The printer is set to print from the browser; the test page is waiting there.' };
       if (j.status === 'done') return { ok: true, message: 'The printer accepted the test page.' };
       if (j.status === 'failed') return { ok: false, message: j.lastError ?? 'The printer did not accept the page.' };
     }

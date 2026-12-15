@@ -36,9 +36,13 @@ async function bootstrap(): Promise<void> {
   const httpApp = app.getHttpAdapter().getInstance() as any;
   const posHtml = path.join(webDistPath, 'pos.html');
   const waiterHtml = path.join(webDistPath, 'waiter.html');
+  const kitchenHtml = path.join(webDistPath, 'kitchen.html');
+  const printHtml = path.join(webDistPath, 'print.html');
   const indexHtml = path.join(webDistPath, 'index.html');
   httpApp.get(['/pos', '/pos/*'], (_req: any, res: any) => res.sendFile(posHtml));
   httpApp.get(['/waiter', '/waiter/*'], (_req: any, res: any) => res.sendFile(waiterHtml));
+  httpApp.get(['/kitchen', '/kitchen/*'], (_req: any, res: any) => res.sendFile(kitchenHtml));
+  httpApp.get(['/print', '/print/*'], (_req: any, res: any) => res.sendFile(printHtml));
   httpApp.use(expressLib.static(webDistPath));
   httpApp.get('*', (req: any, res: any, next: any) => {
     if ((req.path as string).startsWith('/api/') || (req.path as string).startsWith('/ws')) {

@@ -1,3 +1,7 @@
+> **Superseded.** The owner asked for the cloud to be the *primary* server and the billing PC the *emergency copy*.
+> This document describes the earlier design (PC is the only writer). The new plan is in `docs/CLOUD_PRIMARY.md`.
+> The parts that are reused (change capture, entity store, pairing, backup) are still described below.
+
 # Cloud sync – how it works (developer notes)
 
 Scope: Stage 1 (PC → cloud upload, owner page, encrypted backup) and Stage 2 (menu / basic settings

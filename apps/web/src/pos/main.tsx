@@ -12,11 +12,13 @@ import TablesOverviewPage from './pages/TablesOverview';
 import BillingPage from './pages/Billing';
 import BillsHistoryPage from './pages/BillsHistory';
 import PrintQueuePage from './pages/PrintQueue';
+import { PrintBanner, useAutoBrowserPrint } from '../lib/browser-print';
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5000 } } });
 
 function Layout() {
   const { user, logout } = useAuthStore();
+  useAutoBrowserPrint();
   return (
     <div className="flex h-screen bg-gray-50">
       <nav className="w-48 bg-white border-r flex flex-col">
@@ -41,6 +43,7 @@ function Layout() {
         </div>
       </nav>
       <main className="flex-1 overflow-auto">
+        <PrintBanner />
         <Routes>
           <Route path="tables"       element={<TablesOverviewPage />} />
           <Route path="tables/:id"   element={<BillingPage />} />

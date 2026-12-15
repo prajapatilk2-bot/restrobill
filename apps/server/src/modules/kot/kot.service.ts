@@ -3,8 +3,8 @@ import * as crypto from 'crypto';
 import { DatabaseService } from '../../database/database.service';
 import { EventsService } from '../events/events.service';
 import { PrintingService } from '../printing/printing.service';
+import { PrinterSetupService } from '../printing/printer-setup.service';
 import { SettingsService } from '../settings/settings.service';
-import { EscPosBuilder } from '../printing/escpos';
 import type { KotTicket, KotItem, DomainEvent } from '@restrobill/shared';
 import type { OrderPlacedPayload, OrderItemAddedPayload, OrderItemCancelledPayload } from '@restrobill/shared';
 
@@ -35,7 +35,7 @@ export function takeNextKotNumber(
 interface KotRow {
   id: string; order_id: string; table_id: string | null; table_name: string | null;
   waiter_name: string; kot_number: number; is_cancel: number; is_reprint: number;
-  printed_at: string | null; created_at: string; device_id: string;
+  printed_at: string | null; ready_at: string | null; created_at: string; device_id: string;
 }
 interface KotItemRow {
   id: string; kot_id: string; order_item_id: string; item_name: string;
@@ -51,6 +51,7 @@ export class KotService implements OnModuleInit {
     private readonly db: DatabaseService,
     private readonly events: EventsService,
     private readonly printing: PrintingService,
+    private readonly printerSetup: PrinterSetupService,
     private readonly settings: SettingsService,
   ) {}
 
@@ -133,13 +134,11 @@ export class KotService implements OnModuleInit {
 
     const ticket = this.getKot(kotId);
 
-    // Build ESC/POS and queue print job
-    const bytes = this.buildKotBytes(ticket);
-    const printJob = await this.printing.queueJob('kot', kotId, { kotId, isCancel }, bytes);
-
+    // Print: one ticket per printer. Lines of a menu category that belongs to a station go to that station's printer.
+    const printJobId = await this.queuePrints(ticket, false);
     this.db.raw.prepare(`UPDATE kots SET printed_at=? WHERE id=?`).run(now, kotId);
 
-    this.events.emit('kot.created', { kotId, orderId, isCancel, printJobId: printJob.id });
+    this.events.emit('kot.created', { kotId, orderId, isCancel, printJobId });
     this.logger.log(`KOT ${kotNumber} created for order ${orderId} (cancel=${isCancel})`);
 
     return ticket;
@@ -155,9 +154,52 @@ export class KotService implements OnModuleInit {
 
   async reprintKot(kotId: string): Promise<void> {
     const ticket = this.getKot(kotId);
-    const bytes = this.buildKotBytes(ticket, true);
     this.db.raw.prepare(`UPDATE kots SET is_reprint=1 WHERE id=?`).run(kotId);
-    await this.printing.queueJob('kot', kotId, { kotId, isReprint: true }, bytes);
+    await this.queuePrints({ ...ticket, isReprint: true }, true);
+  }
+
+  /** Splits the KOT by kitchen station and queues one print job per printer. Returns the first job id. */
+  private async queuePrints(ticket: KotTicket, reprint: boolean): Promise<string> {
+    const groups = new Map<string, { stationName: string | null; items: KotItem[] }>();
+    for (const item of ticket.items) {
+      const cat = this.db.raw
+        .prepare<[string], { category_id: string }>(
+          'SELECT mi.category_id FROM order_items oi JOIN menu_items mi ON mi.id = oi.menu_item_id WHERE oi.id=?',
+        )
+        .get(item.orderItemId) as { category_id: string } | undefined;
+      const st = cat ? this.printerSetup.stationForCategory(cat.category_id) : undefined;
+      const key = st ? `station:${st.id}` : 'kitchen';
+      if (!groups.has(key)) groups.set(key, { stationName: st?.name ?? null, items: [] });
+      groups.get(key)!.items.push(item);
+    }
+    if (groups.size === 0) groups.set('kitchen', { stationName: null, items: [] });
+
+    const shop = this.printing.shop();
+    let first = '';
+    for (const [key, g] of groups) {
+      const job = await this.printing.queueDoc(key, 'kot', ticket.id, {
+        kind: 'kot', shop, kot: { ...ticket, items: g.items }, stationName: g.stationName, reprint,
+      });
+      if (!first) first = job.id;
+    }
+    return first;
+  }
+
+  // ─── Kitchen screen ───────────────────────────────────────────────────────
+
+  /** Tickets the kitchen has not marked "Ready" yet (last 24 hours), oldest first. */
+  listOpen(): KotTicket[] {
+    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+    return (
+      this.db.raw.prepare<[string], KotRow>('SELECT * FROM kots WHERE ready_at IS NULL AND created_at >= ? ORDER BY created_at, rowid').all(since) as KotRow[]
+    ).map(this.mapKot.bind(this));
+  }
+
+  markReady(kotId: string): KotTicket {
+    this.getKot(kotId);
+    this.db.raw.prepare(`UPDATE kots SET ready_at=? WHERE id=? AND ready_at IS NULL`).run(new Date().toISOString(), kotId);
+    this.events.emit('kot.ready', { kotId });
+    return this.getKot(kotId);
   }
 
   getKot(kotId: string): KotTicket {
@@ -182,43 +224,6 @@ export class KotService implements OnModuleInit {
     ).map((r) => r.id);
   }
 
-  private buildKotBytes(ticket: KotTicket, isReprint = false): Buffer {
-    const s = this.settings.get();
-    const b = new EscPosBuilder(s.printerWidth);
-
-    if (isReprint || ticket.isReprint) {
-      b.boldCenter('*** REPRINT ***').lf();
-    }
-    if (ticket.isCancel) {
-      b.boldCenter('=== CANCEL KOT ===').lf();
-    } else {
-      b.boldCenter('--- KOT ---').lf();
-    }
-
-    b.boldCenter(`KOT #${ticket.kotNumber}`).lf();
-
-    if (ticket.tableName) {
-      b.twoCol('Table:', ticket.tableName);
-    } else {
-      b.line('TAKEAWAY');
-    }
-    b.twoCol('Waiter:', ticket.waiterName);
-    b.twoCol('Time:', new Date(ticket.createdAt).toLocaleTimeString('en-IN', { timeZone: s.timezone }));
-    b.divider();
-
-    for (const item of ticket.items) {
-      const name = item.variantName ? `${item.itemName} (${item.variantName})` : item.itemName;
-      b.bold(`${item.quantity}x ${name}`);
-      if (item.instructions) b.line(`  > ${item.instructions}`);
-      for (const addon of item.addons) {
-        b.line(`  + ${addon.qty}x ${addon.name}`);
-      }
-    }
-
-    b.divider().cut();
-    return b.get();
-  }
-
   private mapKot(row: KotRow): KotTicket {
     const items = (
       this.db.raw.prepare<[string], KotItemRow>('SELECT * FROM kot_items WHERE kot_id=? ORDER BY rowid').all(row.id) as KotItemRow[]
@@ -240,7 +245,7 @@ export class KotService implements OnModuleInit {
       id: row.id, orderId: row.order_id, tableId: row.table_id,
       tableName: row.table_name, waiterName: row.waiter_name,
       kotNumber: row.kot_number, isCancel: Boolean(row.is_cancel),
-      isReprint: Boolean(row.is_reprint), printedAt: row.printed_at,
+      isReprint: Boolean(row.is_reprint), printedAt: row.printed_at, readyAt: row.ready_at,
       createdAt: row.created_at, items,
     };
   }

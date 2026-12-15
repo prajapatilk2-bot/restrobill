@@ -8,7 +8,7 @@ import { Button, Spinner } from '../../components';
 const box = 'w-full border border-gray-300 rounded-lg px-3 py-3 text-base';
 const STEPS = ['New PIN', 'Your restaurant', 'Printer', 'Cloud (optional)', 'Share with staff'];
 
-export function ShareBlock({ info }: { info: { urls: { admin: string; pos: string; waiter: string }; waiterQr: string } }) {
+export function ShareBlock({ info }: { info: { urls: { admin: string; pos: string; waiter: string; kitchen: string }; waiterQr: string } }) {
   return (
     <div className="space-y-4" data-testid="share-block">
       <div className="flex flex-col sm:flex-row gap-5 items-center">
@@ -25,6 +25,7 @@ export function ShareBlock({ info }: { info: { urls: { admin: string; pos: strin
         </div>
       </div>
       <div className="text-sm text-gray-700">
+        <div>Kitchen screen (tablet in the kitchen): <span className="font-mono">{info.urls.kitchen}</span></div>
         <div>Cashier screen (POS): <span className="font-mono">{info.urls.pos}</span></div>
         <div>Admin: <span className="font-mono">{info.urls.admin}</span></div>
       </div>
