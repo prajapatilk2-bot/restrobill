@@ -17,6 +17,7 @@ const BROADCAST_EVENTS: DomainEventName[] = [
   'order.item_cancelled',
   'order.completed',
   'kot.created',
+  'kot.ready',
   'print_job.queued',
   'print_job.done',
   'print_job.failed',

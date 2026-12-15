@@ -28,6 +28,13 @@ export default defineConfig({
       timeout: 20_000,
     },
     {
+      command: 'node support/fake-printer.js',
+      url: 'http://127.0.0.1:9103/health',
+      env: { FAKE_PRINTER_PORT: '9102', FAKE_PRINTER_CONTROL_PORT: '9103' },
+      reuseExistingServer: false,
+      timeout: 20_000,
+    },
+    {
       command: 'node support/start-server.js',
       url: `http://127.0.0.1:${PORT}/api/auth/users`,
       reuseExistingServer: false,

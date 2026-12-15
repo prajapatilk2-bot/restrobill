@@ -188,6 +188,8 @@ export interface KotTicket {
   isCancel: boolean;
   isReprint: boolean;
   printedAt: string | null;
+  /** set when the kitchen presses "Ready" on the Kitchen screen */
+  readyAt: string | null;
   createdAt: string;
   items: KotItem[];
 }
@@ -213,6 +215,12 @@ export interface PrintJob {
   lastError: string | null;
   createdAt: string;
   completedAt: string | null;
+  /** where it goes: 'kitchen', 'bill' or 'station:<id>' */
+  slot: string | null;
+  /** plain name of that printer, e.g. "Kitchen printer" */
+  label: string | null;
+  /** true while it waits for a screen to print it in the browser */
+  waitingForBrowser: boolean;
 }
 
 export interface Bill {

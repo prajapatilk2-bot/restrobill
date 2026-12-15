@@ -457,4 +457,24 @@ export const ALL_MIGRATIONS: Migration[] = [
     name: '004_cloud_sync',
     sql: buildCloudSyncMigration(),
   },
+  {
+    name: '005_printer_setup',
+    sql: `
+      -- Printer setup (kitchen / bill / stations). One JSON row, local to this PC (never synced).
+      CREATE TABLE IF NOT EXISTS printer_setup (
+        id         INTEGER PRIMARY KEY CHECK (id = 1),
+        config     TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      -- Print jobs remember where they go, so a ticket can be re-sent to a different printer
+      ALTER TABLE print_jobs ADD COLUMN slot TEXT;
+      ALTER TABLE print_jobs ADD COLUMN label TEXT;
+      ALTER TABLE print_jobs ADD COLUMN browser INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE print_jobs ADD COLUMN claimed_at TEXT;
+
+      -- Kitchen screen: the kitchen presses "Ready"
+      ALTER TABLE kots ADD COLUMN ready_at TEXT;
+    `,
+  },
 ];

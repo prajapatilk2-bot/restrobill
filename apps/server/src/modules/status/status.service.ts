@@ -1,8 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as https from 'https';
+import * as net from 'net';
 import { DatabaseService } from '../../database/database.service';
-import { SettingsService } from '../settings/settings.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
+import { PrinterSetupService } from '../printing/printer-setup.service';
 import type { SystemStatus, StatusLevel } from '@restrobill/shared';
 
 @Injectable()
@@ -11,8 +12,8 @@ export class StatusService {
 
   constructor(
     private readonly db: DatabaseService,
-    private readonly settings: SettingsService,
     private readonly whatsapp: WhatsappService,
+    private readonly printerSetup: PrinterSetupService,
   ) {}
 
   async getStatus(): Promise<SystemStatus> {
@@ -46,25 +47,28 @@ export class StatusService {
     }
   }
 
+  /** Kitchen printer: for a network printer we really try to connect; the other kinds are checked when something prints. */
   private async checkPrinter(): Promise<{ level: StatusLevel; detail: string }> {
-    const s = this.settings.get();
-    if (!s.printerHost) {
-      return { level: 'warn', detail: 'Printer host not configured' };
+    const slot = this.printerSetup.get().kitchen;
+    switch (slot.connection) {
+      case 'screen': return { level: 'ok', detail: 'Kitchen screen only' };
+      case 'browser': return { level: 'ok', detail: 'Prints from the browser' };
+      case 'windows': return slot.windowsPrinter ? { level: 'ok', detail: `Windows printer: ${slot.windowsPrinter}` } : { level: 'warn', detail: 'Printer not set up' };
+      case 'serial': return slot.comPort ? { level: 'ok', detail: `COM port ${slot.comPort}` } : { level: 'warn', detail: 'Printer not set up' };
+      default: break;
     }
+    if (!slot.host) return { level: 'warn', detail: 'Printer not set up (Admin → Printer Setup)' };
     return new Promise((resolve) => {
-      const { net } = require('net') as { net: typeof import('net') };
-      const socket = new (require('net').Socket as typeof import('net').Socket)();
+      const socket = new net.Socket();
       const timeout = setTimeout(() => {
         socket.destroy();
-        resolve({ level: 'error', detail: `${s.printerHost}:${s.printerPort} timeout` });
+        resolve({ level: 'error', detail: `${slot.host}:${slot.port} timeout` });
       }, 3000);
-
-      socket.connect(s.printerPort, s.printerHost, () => {
+      socket.connect(slot.port, slot.host, () => {
         clearTimeout(timeout);
         socket.destroy();
-        resolve({ level: 'ok', detail: `${s.printerHost}:${s.printerPort} reachable` });
+        resolve({ level: 'ok', detail: `${slot.host}:${slot.port} reachable` });
       });
-
       socket.on('error', (err: Error) => {
         clearTimeout(timeout);
         resolve({ level: 'error', detail: err.message });

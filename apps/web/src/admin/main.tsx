@@ -15,6 +15,8 @@ import SettingsPage from './pages/Settings';
 import TablesPage from './pages/Tables';
 import WhatsAppPage from './pages/WhatsApp';
 import CloudSyncPage from './pages/CloudSync';
+import PrinterSetupPage from './pages/PrinterSetup';
+import PrinterHelpPage from './pages/PrinterHelp';
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5000 } } });
 
@@ -26,6 +28,7 @@ function Layout() {
     { to: '/admin/tables',    label: '🪑 Tables' },
     { to: '/admin/users',     label: '👤 Staff' },
     { to: '/admin/settings',  label: '⚙️ Settings' },
+    { to: '/admin/printers',  label: '🖨️ Printers' },
     { to: '/admin/whatsapp',  label: '💬 WhatsApp' },
     { to: '/admin/cloud',     label: '☁️ Cloud Sync' },
   ];
@@ -58,6 +61,8 @@ function Layout() {
           <Route path="tables"    element={<TablesPage />} />
           <Route path="users"     element={<UsersPage />} />
           <Route path="settings"   element={<SettingsPage />} />
+          <Route path="printers"  element={<PrinterSetupPage />} />
+          <Route path="printer-help" element={<PrinterHelpPage />} />
           <Route path="whatsapp"  element={<WhatsAppPage />} />
           <Route path="cloud"     element={<CloudSyncPage />} />
           <Route path="*"         element={<Navigate to="dashboard" replace />} />

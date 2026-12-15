@@ -21,16 +21,41 @@ test('admin logs in on an empty install and sees an empty dashboard', async ({ p
   await expect(page.getByTestId('stat-unpaid')).toContainText('₹0.00');
 });
 
-test('admin points the printer at the fake network printer and saves settings', async ({ page }) => {
+test('admin sets the restaurant name and UPI id on the Settings screen', async ({ page }) => {
   await login(page, 'admin', 'Admin', '0000');
   await page.goto('/admin/settings');
   await page.getByLabel('Restaurant Name').fill('E2E Kitchen');
   await page.getByLabel('UPI ID (e.g. restaurant@upi)').fill('e2e@upi');
   await page.getByLabel('UPI Display Name').fill('E2E Kitchen');
-  await page.getByLabel('Printer IP Address').fill('127.0.0.1');
-  await page.getByLabel('Printer Port').fill('9100');
+  // the raw printer fields are gone from Settings: there is a link to Printer Setup instead
+  await expect(page.getByLabel('Printer IP Address')).toHaveCount(0);
+  await expect(page.getByTestId('open-printer-setup')).toBeVisible();
   await page.getByRole('button', { name: 'Save Settings' }).click();
   await expect(page.getByText('Settings saved')).toBeVisible();
+});
+
+test('admin sets up the network printer: Find my printer, Test print, Save', async ({ page }) => {
+  await login(page, 'admin', 'Admin', '0000');
+  await page.goto('/admin/settings');
+  await page.getByTestId('open-printer-setup').click();
+  await expect(page.getByRole('heading', { name: 'Printer Setup' })).toBeVisible();
+
+  // one printer for both kitchen and bill, connected by network
+  await expect(page.getByTestId('same-for-both')).toBeChecked();
+  await page.getByTestId('kitchen-connection').selectOption('network');
+  await page.getByTestId('kitchen-find').click();
+  await expect(page.getByTestId('kitchen-found')).toContainText('127.0.0.1');
+  await page.getByTestId('kitchen-use-127.0.0.1').click();
+  await expect(page.getByTestId('kitchen-host')).toHaveValue('127.0.0.1');
+  await expect(page.getByTestId('kitchen-port')).toHaveValue('9100');
+
+  await page.getByTestId('kitchen-test').click();
+  await expect(page.getByTestId('kitchen-result')).toContainText('Printed.');
+  const test = await printer.waitFor('test page', (t) => t.includes('TEST PRINT'));
+  expect(test.cut).toBe(true);
+
+  await page.getByTestId('save-printers').click();
+  await expect(page.getByText('Printer setup saved')).toBeVisible();
 });
 
 test('item 6 – Bulk Create makes the tables (was HTTP 500 "tables is not iterable")', async ({ page }) => {

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { settings as settingsApi, whatsapp } from '../../lib/api';
+import { Link } from 'react-router-dom';
 import { Button, Input } from '../../components';
 
 export default function SettingsPage() {
@@ -57,50 +58,10 @@ export default function SettingsPage() {
       </section>
 
       {/* Printer */}
-      <section className="bg-white rounded-xl border p-5 space-y-4">
-        <h2 className="font-semibold">Printer</h2>
-        <div>
-          <label className="text-sm font-medium text-gray-700">Printer Type</label>
-          <select
-            value={form['printerType'] !== undefined ? String(form['printerType']) : (data?.printerType ?? 'network')}
-            onChange={(e) => setForm((f) => ({ ...f, printerType: e.target.value }))}
-            className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
-            aria-label="Printer Type"
-          >
-            <option value="network">Network (IP:9100)</option>
-            <option value="usb">USB / Windows port</option>
-          </select>
-        </div>
-        {field('printerWidth', 'Paper Width (chars: 32=2\", 48=3\")', 'number')}
-        {(() => {
-          const pt = String(form['printerType'] !== undefined ? form['printerType'] : (data?.printerType ?? 'network'));
-          if (pt === 'network') return (
-            <>
-              {field('printerHost', 'Printer IP Address')}
-              {field('printerPort', 'Printer Port', 'number')}
-            </>
-          );
-          return (
-            <div className="space-y-2">
-              {field('printerName', 'Windows Printer Share or Port')}
-              <p className="text-xs text-gray-500 leading-relaxed">
-                Use a shared-printer UNC path, e.g.{' '}
-                <code className="bg-gray-100 px-1 rounded font-mono">\\\\localhost\\EpsonReceipt</code>,
-                or a hardware port such as{' '}
-                <code className="bg-gray-100 px-1 rounded font-mono">COM1</code> /{' '}
-                <code className="bg-gray-100 px-1 rounded font-mono">LPT1</code>.
-              </p>
-              <p className="text-xs text-amber-600">
-                A plain name without backslashes silently creates a file — nothing prints.
-              </p>
-              <p className="text-xs text-gray-400">
-                To share your printer: Control Panel → Devices and Printers → right-click your
-                receipt printer → Printer Properties → Sharing → enable sharing and note the
-                share name.
-              </p>
-            </div>
-          );
-        })()}
+      <section className="bg-white rounded-xl border p-5 space-y-2">
+        <h2 className="font-semibold">Printers</h2>
+        <p className="text-sm text-gray-600">Kitchen printer, bill printer, paper size, Bluetooth, A4 / any printer — all in one place.</p>
+        <Link to="/admin/printers" className="inline-block px-4 py-2 rounded-lg bg-brand-500 text-white text-sm" data-testid="open-printer-setup">Open Printer Setup</Link>
       </section>
 
       {/* WhatsApp */}
