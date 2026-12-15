@@ -262,7 +262,7 @@ export async function startPc(name: string, existingDir?: string): Promise<PcHan
 export interface Seeded { categoryId: string; itemIds: string[]; prices: number[] }
 
 export async function seedMenu(pc: PcHandle, count = 3): Promise<Seeded> {
-  const cat = await pc.call('POST', '/api/menu/categories', { name: 'Mains' });
+  const cat = await pc.call('POST', '/api/menu/categories', { name: `Mains ${Math.random().toString(36).slice(2, 6)}` });
   if (cat.status >= 300) throw new Error(`category: ${cat.status} ${JSON.stringify(cat.body)}`);
   const itemIds: string[] = []; const prices: number[] = [];
   for (let i = 0; i < count; i++) {
