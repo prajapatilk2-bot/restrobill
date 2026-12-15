@@ -8,6 +8,8 @@ import { Logger } from '@nestjs/common';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as QRCode from 'qrcode';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const pino = require('pino') as (opts: { level: string }) => unknown;
 import type { MessagingProvider } from './messaging-provider.interface';
 
 export class BaileysProvider implements MessagingProvider {
@@ -42,7 +44,8 @@ export class BaileysProvider implements MessagingProvider {
       version,
       auth: state,
       printQRInTerminal: false,
-      logger: { level: 'silent' } as unknown,
+      // Baileys calls logger.child(...), so it needs a real pino logger (a plain object crashes it).
+      logger: pino({ level: 'silent' }),
     }) as {
       ev: { on: Function; process: Function };
       sendMessage: Function;

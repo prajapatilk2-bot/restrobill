@@ -3,12 +3,15 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import {
-  tables as tablesApi, orders as ordersApi, billing as billingApi,
+  tables as tablesApi, orders as ordersApi, billing as billingApi, kots as kotsApi,
   payments as paymentsApi, whatsapp as waApi, rupeesDisplay,
 } from '../../lib/api';
 import { Button, Badge, Spinner, Modal, Input } from '../../components';
 import { wsClient } from '../../lib/ws';
-import type { Bill, Order, Payment } from '@restrobill/shared';
+import type { Bill, Order, Payment, KotTicket } from '@restrobill/shared';
+
+const confirmedPaid = (b: Bill): number =>
+  b.payments.filter((p) => p.status === 'confirmed').reduce((sum, p) => sum + p.amount, 0);
 
 type Tab = 'order' | 'billing' | 'payment';
 
@@ -28,12 +31,14 @@ export default function BillingPage() {
     queryFn: () => tablesApi.list().then((ts) => ts.find((t) => t.id === tableId)),
   });
 
-  const { data: activeOrders = [] } = useQuery({
+  const { data: allOrders = [] } = useQuery({
     queryKey: ['orders', tableId],
     queryFn: () => ordersApi.listByTable(tableId!),
     enabled: !!tableId,
     refetchInterval: 15_000,
   });
+  // Only the CURRENT sitting: orders that are still open. Finished orders belong to the Bills history.
+  const activeOrders = allOrders.filter((o) => o.status === 'placed');
 
   const { data: bills = [] } = useQuery<Bill[]>({
     queryKey: ['bills', tableId],
@@ -48,21 +53,29 @@ export default function BillingPage() {
   }, [qc, tableId]);
 
   const createBill = useMutation({
-    mutationFn: () => billingApi.create({
-      tableId: tableId!,
-      discountPercent: discountPct,
-      discountAmount: discountAmt * 100,
-    }),
+    mutationFn: () => {
+      // Percent is sent in basis points (10% = 1000); a fixed discount is sent in paise.
+      const discount = discountPct > 0
+        ? { discountType: 'percent' as const, discountValue: Math.round(discountPct * 100) }
+        : discountAmt > 0
+          ? { discountType: 'flat' as const, discountValue: Math.round(discountAmt * 100) }
+          : {};
+      return billingApi.create({ tableId: tableId!, ...discount });
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['bills', tableId] });
       toast.success('Bill created');
+      setDiscountPct(0);
+      setDiscountAmt(0);
       setTab('payment');
     },
+    onError: (e: Error) => toast.error(e.message || 'Could not create the bill'),
   });
 
   const printBill = useMutation({
     mutationFn: (billId: string) => billingApi.print(billId),
     onSuccess: () => toast.success('Print queued'),
+    onError: (e: Error) => toast.error(e.message || 'Print failed'),
   });
 
   const voidBill = useMutation({
@@ -74,9 +87,21 @@ export default function BillingPage() {
       setVoidReason('');
       toast.success('Bill voided');
     },
+    onError: (e: Error) => toast.error(e.message || 'Could not void the bill'),
   });
 
-  const activeBill = bills.find((b) => b.status === 'finalized');
+  // The bill we are working on now:
+  //  - a bill that is not fully paid yet, or
+  //  - the bill that was just paid, while the table is waiting to be marked free.
+  // Older paid bills of earlier customers are never shown here (see Bills history).
+  const unpaidBill = bills.find((b) => b.status === 'finalized' && confirmedPaid(b) < b.grandTotal);
+  const justPaidBill =
+    !unpaidBill && activeOrders.length === 0 && table?.status === 'cleaning'
+      ? bills.find((b) => b.status === 'finalized')
+      : undefined;
+  const activeBill = unpaidBill ?? justPaidBill;
+  const billedItemIds = new Set((activeBill?.items ?? []).map((i) => i.orderItemId).filter(Boolean) as string[]);
+  const hasUnbilledItems = activeOrders.some((o) => o.items.some((i) => !i.cancelledAt && !billedItemIds.has(i.id)));
 
   return (
     <div className="p-6 max-w-4xl mx-auto space-y-4">
@@ -98,6 +123,7 @@ export default function BillingPage() {
         {(['order', 'billing', 'payment'] as Tab[]).map((t) => (
           <button
             key={t}
+            data-testid={`tab-${t}`}
             onClick={() => setTab(t)}
             className={`px-4 py-2 text-sm font-medium capitalize border-b-2 -mb-px transition-colors ${
               tab === t ? 'border-brand-500 text-brand-700' : 'border-transparent text-gray-500 hover:text-gray-700'
@@ -108,12 +134,13 @@ export default function BillingPage() {
         ))}
       </div>
 
-      {tab === 'order' && <OrdersPanel orders={activeOrders} />}
+      {tab === 'order' && <OrdersPanel orders={activeOrders} billedItemIds={billedItemIds} />}
       {tab === 'billing' && (
         <BillingPanel
           tableId={tableId!}
           orders={activeOrders}
           activeBill={activeBill}
+          hasUnbilledItems={hasUnbilledItems && !!unpaidBill}
           discountPct={discountPct}
           setDiscountPct={setDiscountPct}
           discountAmt={discountAmt}
@@ -125,10 +152,10 @@ export default function BillingPage() {
         />
       )}
       {tab === 'payment' && activeBill && (
-        <PaymentPanel bill={activeBill} onComplete={() => navigate('/pos/tables')} />
+        <PaymentPanel key={activeBill.id} bill={activeBill} onComplete={() => navigate('/pos/tables')} />
       )}
       {tab === 'payment' && !activeBill && (
-        <div className="text-gray-400 text-center py-10">No pending bill. Create a bill first.</div>
+        <div className="text-gray-400 text-center py-10">No bill waiting for payment. Create a bill first.</div>
       )}
 
       <Modal open={showVoidModal} title="Void Bill" onClose={() => setShowVoidModal(false)}>
@@ -155,37 +182,114 @@ export default function BillingPage() {
   );
 }
 
-function OrdersPanel({ orders }: { orders: Order[] }) {
+function OrdersPanel({ orders, billedItemIds }: { orders: Order[]; billedItemIds: Set<string> }) {
   if (!orders.length) return <div className="text-gray-400 text-center py-10">No active orders for this table.</div>;
   return (
     <div className="space-y-3">
-      {orders.map((o) => (
-        <div key={o.id} className="bg-white rounded-lg border p-4">
-          <div className="flex items-center justify-between mb-2">
-            <span className="font-medium text-sm">Order #{o.id.slice(-6)}</span>
-            <Badge variant={o.status === 'placed' ? 'yellow' : o.status === 'completed' ? 'green' : 'gray'}>
-              {o.status}
-            </Badge>
-          </div>
-          {o.items?.map((item) => (
-            <div key={item.id} className="text-sm flex justify-between py-0.5">
-              <span>{item.quantity}× {item.menuItemName}</span>
+      {orders.map((o) => <OrderCard key={o.id} order={o} billedItemIds={billedItemIds} />)}
+    </div>
+  );
+}
+
+function OrderCard({ order: o, billedItemIds }: { order: Order; billedItemIds: Set<string> }) {
+  const qc = useQueryClient();
+  const [confirmingItem, setConfirmingItem] = useState<string | null>(null);
+
+  const { data: kotList = [] } = useQuery<KotTicket[]>({
+    queryKey: ['kots', o.id],
+    queryFn: () => kotsApi.listForOrder(o.id),
+  });
+
+  const cancelItem = useMutation({
+    mutationFn: (itemId: string) => ordersApi.cancelItems(o.id, [itemId]),
+    onSuccess: () => {
+      setConfirmingItem(null);
+      toast.success('Item cancelled – CANCEL KOT sent to the kitchen printer');
+      qc.invalidateQueries({ queryKey: ['orders'] });
+      // the CANCEL KOT is created a moment after the cancel call returns
+      setTimeout(() => qc.invalidateQueries({ queryKey: ['kots', o.id] }), 600);
+    },
+    onError: (e: Error) => { setConfirmingItem(null); toast.error(e.message || 'Could not cancel the item'); },
+  });
+
+  const reprint = useMutation({
+    mutationFn: (kotId: string) => kotsApi.reprint(kotId),
+    onSuccess: () => toast.success('KOT reprint sent to the kitchen printer'),
+    onError: (e: Error) => toast.error(e.message || 'Reprint failed'),
+  });
+
+  return (
+    <div className="bg-white rounded-lg border p-4" data-testid="order-card">
+      <div className="flex items-center justify-between mb-2">
+        <span className="font-medium text-sm">Order #{o.id.slice(-6)}</span>
+        <Badge variant={o.status === 'placed' ? 'yellow' : o.status === 'completed' ? 'green' : 'gray'}>
+          {o.status}
+        </Badge>
+      </div>
+      {o.items?.map((item) => {
+        const cancelled = !!item.cancelledAt;
+        const billed = billedItemIds.has(item.id);
+        return (
+          <div key={item.id} className="text-sm flex items-center justify-between py-0.5 gap-2">
+            <span className={cancelled ? 'line-through text-gray-400' : ''}>
+              {item.quantity}× {item.menuItemName}
+              {cancelled && <span className="ml-2 text-xs text-red-500 no-underline">cancelled</span>}
+            </span>
+            <span className="flex items-center gap-2">
               <span className="text-gray-500">{rupeesDisplay(item.unitPrice * item.quantity)}</span>
-            </div>
+              {!cancelled && o.status === 'placed' && (
+                confirmingItem === item.id ? (
+                  <span className="flex gap-1">
+                    <Button size="sm" variant="danger" loading={cancelItem.isPending} onClick={() => cancelItem.mutate(item.id)}>
+                      Yes, cancel
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setConfirmingItem(null)}>No</Button>
+                  </span>
+                ) : (
+                  <button
+                    className="text-xs text-red-600 hover:underline disabled:text-gray-300 disabled:no-underline"
+                    disabled={billed}
+                    title={billed ? 'This item is already on a bill. Void the bill first.' : 'Cancel this item'}
+                    aria-label={`Cancel item ${item.menuItemName}`}
+                    onClick={() => setConfirmingItem(item.id)}
+                  >
+                    Cancel item
+                  </button>
+                )
+              )}
+            </span>
+          </div>
+        );
+      })}
+      {kotList.length > 0 && (
+        <div className="mt-3 pt-2 border-t flex flex-wrap gap-2">
+          {kotList.map((k) => (
+            <span key={k.id} className="inline-flex items-center gap-2 text-xs bg-gray-50 border rounded-full pl-3 pr-1 py-0.5">
+              <span>KOT #{k.kotNumber}{k.isCancel ? ' (CANCEL)' : ''}</span>
+              <button
+                className="px-2 py-0.5 rounded-full bg-white border hover:bg-gray-100"
+                aria-label={`Reprint KOT ${k.kotNumber}${k.isCancel ? ' cancel' : ''}`}
+                disabled={reprint.isPending}
+                onClick={() => reprint.mutate(k.id)}
+              >
+                🖨️ Reprint
+              </button>
+            </span>
           ))}
         </div>
-      ))}
+      )}
     </div>
   );
 }
 
 function BillingPanel({
-  orders, activeBill, discountPct, setDiscountPct, discountAmt, setDiscountAmt,
+  orders, activeBill, hasUnbilledItems, discountPct, setDiscountPct, discountAmt, setDiscountAmt,
   onCreateBill, onPrint, onVoid, isCreating,
 }: {
   tableId: string;
   orders: Order[];
   activeBill?: Bill;
+  hasUnbilledItems: boolean;
   discountPct: number; setDiscountPct: (n: number) => void;
   discountAmt: number; setDiscountAmt: (n: number) => void;
   onCreateBill: () => void;
@@ -229,6 +333,11 @@ function BillingPanel({
           {activeBill.serviceChargeAmount > 0 && <div className="flex justify-between text-gray-500"><span>Service Charge</span><span>{rupeesDisplay(activeBill.serviceChargeAmount)}</span></div>}
           {activeBill.roundOff !== 0 && <div className="flex justify-between text-gray-400 text-xs"><span>Round-off</span><span>{rupeesDisplay(activeBill.roundOff)}</span></div>}
         </div>
+        {hasUnbilledItems && (
+          <p className="text-xs text-amber-700 bg-amber-50 rounded p-2">
+            New items were added after this bill was made. Finish this payment first, then bill the new items — or void this bill and make a new one.
+          </p>
+        )}
         {activeBill.status === 'finalized' && (
           <div className="border-t pt-2 space-y-2">
             {!activeBill.customerMobile && (
@@ -264,22 +373,23 @@ function BillingPanel({
     <div className="space-y-4">
       {!hasOrders && <p className="text-sm text-gray-500">No orders to bill yet.</p>}
       <div className="bg-white rounded-lg border p-4 space-y-3">
-        <h3 className="font-medium text-sm">Discount (optional)</h3>
+        <h3 className="font-medium text-sm">Discount (optional) <span className="text-xs text-gray-400 font-normal">— use % or ₹, not both</span></h3>
         <div className="flex gap-3">
           <label className="flex-1">
             <span className="text-xs text-gray-500">Percent %</span>
             <Input type="number" min="0" max="100" value={discountPct || ''}
-              onChange={(e) => setDiscountPct(parseFloat(e.target.value) || 0)} />
+              onChange={(e) => { setDiscountPct(parseFloat(e.target.value) || 0); setDiscountAmt(0); }} />
           </label>
           <label className="flex-1">
             <span className="text-xs text-gray-500">Fixed ₹</span>
             <Input type="number" min="0" value={discountAmt || ''}
-              onChange={(e) => setDiscountAmt(parseFloat(e.target.value) || 0)} />
+              onChange={(e) => { setDiscountAmt(parseFloat(e.target.value) || 0); setDiscountPct(0); }} />
           </label>
         </div>
       </div>
       <Button
         variant="primary"
+        data-testid="create-bill-submit"
         disabled={!hasOrders || isCreating}
         onClick={onCreateBill}
         className="w-full"
@@ -295,6 +405,7 @@ function PaymentPanel({ bill, onComplete }: { bill: Bill; onComplete: () => void
   const [method, setMethod] = useState<'cash' | 'upi'>('cash');
   const [cashAmount, setCashAmount] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [upiRef, setUpiRef] = useState('');
 
   const { data: billPayments = [] } = useQuery<Payment[]>({
     queryKey: ['payments', bill.id],
@@ -305,17 +416,42 @@ function PaymentPanel({ bill, onComplete }: { bill: Bill; onComplete: () => void
   const paidAmount = billPayments.filter((p) => p.status === 'confirmed').reduce((s, p) => s + p.amount, 0);
   const pendingAmount = bill.grandTotal - paidAmount;
 
+  // After a payment is confirmed the orders, bills and table status may all have changed.
+  const refreshAfterPayment = () => {
+    qc.invalidateQueries({ queryKey: ['payments', bill.id] });
+    qc.invalidateQueries({ queryKey: ['bills'] });
+    qc.invalidateQueries({ queryKey: ['orders'] });
+    qc.invalidateQueries({ queryKey: ['table'] });
+    qc.invalidateQueries({ queryKey: ['tables'] });
+  };
+
   const addPayment = useMutation({
     mutationFn: (data: { amount: number; method: string }) =>
       paymentsApi.create(bill.id, data),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['payments', bill.id] }); },
+    onError: (e: Error) => toast.error(e.message || 'Could not record the payment'),
   });
 
   const confirmPayment = useMutation({
     mutationFn: (paymentId: string) => paymentsApi.confirm(paymentId),
+    onSuccess: refreshAfterPayment,
+    onError: (e: Error) => toast.error(e.message || 'Could not confirm the payment'),
+  });
+
+  // UPI: the cashier has looked at the bank / UPI app and sees the money. Only then we record it.
+  const upiReceived = useMutation({
+    mutationFn: async () => {
+      const created = await paymentsApi.create(bill.id, { amount: pendingAmount, method: 'upi' });
+      return paymentsApi.confirm(created.id, upiRef.trim() || undefined);
+    },
     onSuccess: () => {
+      setUpiRef('');
+      toast.success('UPI payment recorded');
+      refreshAfterPayment();
+    },
+    onError: (e: Error) => {
       qc.invalidateQueries({ queryKey: ['payments', bill.id] });
-      qc.invalidateQueries({ queryKey: ['bills'] });
+      toast.error(e.message || 'Could not record the UPI payment');
     },
   });
 
@@ -396,6 +532,22 @@ function PaymentPanel({ bill, onComplete }: { bill: Bill; onComplete: () => void
               <p className="text-xs text-amber-600 font-medium text-center">
                 ⚠️ QR does NOT auto-confirm. Cashier must confirm manually.
               </p>
+              <p className="text-sm text-center font-semibold">Amount to receive: {rupeesDisplay(pendingAmount)}</p>
+              <Input
+                placeholder="UPI reference / transaction id (optional)"
+                aria-label="UPI reference"
+                value={upiRef}
+                onChange={(e) => setUpiRef(e.target.value)}
+              />
+              <Button
+                variant="primary"
+                className="w-full"
+                loading={upiReceived.isPending}
+                onClick={() => upiReceived.mutate()}
+              >
+                ✓ Payment received (UPI)
+              </Button>
+              <p className="text-xs text-gray-500 text-center">Press this only after you have seen the money in your bank / UPI app.</p>
             </>
           ) : <div className="flex justify-center py-4"><Spinner /></div>}
         </div>
@@ -416,13 +568,14 @@ function PaymentPanel({ bill, onComplete }: { bill: Bill; onComplete: () => void
       {billPayments.filter((p) => p.status === 'confirmed').map((p) => (
         <div key={p.id} className="bg-green-50 border border-green-200 rounded-lg p-3 flex items-center justify-between text-sm">
           <span className="font-medium">{rupeesDisplay(p.amount)}</span>
-          <span className="text-green-700">{p.method.toUpperCase()} ✓</span>
+          <span className="text-green-700">{p.method.toUpperCase()}{p.upiRef ? ` · ${p.upiRef}` : ''} ✓</span>
         </div>
       ))}
 
       {isFullyPaid && (
         <div className="text-center py-4">
           <div className="text-green-600 font-semibold text-lg">✓ Fully Paid</div>
+          <p className="text-xs text-gray-500 mt-1">Table is now waiting to be cleaned. Press “Mark Free” on the Tables screen when it is ready.</p>
           <Button variant="secondary" size="sm" onClick={onComplete} className="mt-2">Back to Tables</Button>
         </div>
       )}

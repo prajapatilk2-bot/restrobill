@@ -1,7 +1,6 @@
 import {
   Controller, Get, Post, Patch, Delete, Param, Body,
-  UseGuards, UseInterceptors, UploadedFile, ParseFilePipe,
-  MaxFileSizeValidator, FileTypeValidator, Query,
+  UseGuards, UseInterceptors, UploadedFile, BadRequestException, Query,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { MenuService } from './menu.service';
@@ -33,9 +32,9 @@ export class MenuController {
   @UseGuards(RolesGuard) @Roles('admin')
   updateCategory(
     @Param('id') id: string,
-    @Body() body: { name: string; sortOrder: number; isActive: boolean },
+    @Body() body: { name?: string; sortOrder?: number; isActive?: boolean },
   ) {
-    return this.menu.updateCategory(id, body.name, body.sortOrder, body.isActive);
+    return this.menu.updateCategory(id, body);
   }
 
   // ── Items ─────────────────────────────────────────────────────────────────
@@ -120,21 +119,20 @@ export class MenuController {
 
   @Post('import-csv')
   @UseGuards(RolesGuard) @Roles('admin')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 1024 * 1024 } }))
   async importCsv(
-    @UploadedFile(
-      new ParseFilePipe({
-        validators: [
-          new MaxFileSizeValidator({ maxSize: 1024 * 1024 }),
-          new FileTypeValidator({ fileType: /text\/csv|application\/csv|text\/plain/ }),
-        ],
-        fileIsRequired: false,
-      }),
-    )
-    file: Express.Multer.File | undefined,
+    @UploadedFile() file: Express.Multer.File | undefined,
     @Body('csv') csvBody?: string,
   ) {
+    if (file) {
+      // Browsers report .csv files as text/csv, application/vnd.ms-excel (Windows), text/plain or
+      // application/octet-stream, so we accept the file by its name OR any of those types.
+      const nameOk = /\.(csv|txt)$/i.test(file.originalname ?? '');
+      const typeOk = /^(text\/csv|application\/csv|text\/plain|application\/vnd\.ms-excel|application\/octet-stream)\b/i.test(file.mimetype ?? '');
+      if (!nameOk && !typeOk) throw new BadRequestException('Please choose a .csv file');
+    }
     const csv = file ? file.buffer.toString('utf8') : (csvBody ?? '');
+    if (!csv.trim()) throw new BadRequestException('The CSV file is empty');
     return this.menu.csvImport(csv);
   }
 }

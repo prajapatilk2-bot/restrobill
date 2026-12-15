@@ -43,7 +43,9 @@ async function request<T>(
   }
 
   if (res.status === 204) return undefined as T;
-  return res.json() as Promise<T>;
+  // Some calls (print, reprint) succeed with an empty body – that is not an error.
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
 }
 
 const get  = <T>(path: string, signal?: AbortSignal) => request<T>('GET', path, undefined, signal);
@@ -97,6 +99,8 @@ export const menu = {
   createItem: (data: Partial<MenuItem>) => post<MenuItem>('/menu/items', data),
   updateItem: (id: string, data: Partial<MenuItem>) => patch<MenuItem>(`/menu/items/${id}`, data),
   archiveItem: (id: string) => del(`/menu/items/${id}`),
+  createCategory: (name: string) => post<MenuCategory>('/menu/categories', { name }),
+  renameCategory: (id: string, name: string) => patch<MenuCategory>(`/menu/categories/${id}`, { name }),
 };
 
 // ─── Orders ───────────────────────────────────────────────────────────────────
@@ -144,6 +148,7 @@ export const kots = {
 
 export const billing = {
   listAll: () => get<Bill[]>('/bills'),
+  listSince: (sinceIso: string) => get<Bill[]>(`/bills?since=${encodeURIComponent(sinceIso)}&limit=1000`),
   listByTable: (tableId: string) =>
     get<Bill[]>(`/bills?tableId=${encodeURIComponent(tableId)}`),
   get: (id: string) => get<Bill>(`/bills/${id}`),
@@ -152,8 +157,9 @@ export const billing = {
     orderId?: string;
     customerName?: string;
     customerMobile?: string;
-    discountPercent?: number;
-    discountAmount?: number;
+    /** 'percent' → discountValue is basis points (10% = 1000). 'flat' → discountValue is paise. */
+    discountType?: 'percent' | 'flat';
+    discountValue?: number;
     discountNote?: string;
     manualItems?: { itemName: string; quantity: number; unitPrice: number; cgstRate: number; sgstRate: number }[];
   }) => post<Bill>('/bills', data),
@@ -167,7 +173,7 @@ export const billing = {
 
 export const payments = {
   listByBill: (billId: string) => get<Payment[]>(`/payments/bill/${billId}`),
-  create: (billId: string, data: { amount: number; method: string; reference?: string }) =>
+  create: (billId: string, data: { amount: number; method: string }) =>
     post<Payment>(`/payments/bill/${billId}`, data),
   confirm: (paymentId: string, upiRef?: string) =>
     post<Payment>(`/payments/${paymentId}/confirm`, { upiRef }),

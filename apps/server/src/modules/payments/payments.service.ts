@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   ConflictException,
+  BadRequestException,
   Logger,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
@@ -40,6 +41,7 @@ export class PaymentsService {
   ): Payment {
     const bill = this.billing.getBill(billId);
     if (bill.status === 'void') throw new ConflictException('Bill is voided');
+    if (!Number.isInteger(amount) || amount <= 0) throw new BadRequestException('Payment amount must be more than zero');
 
     // Check we're not over-paying
     const alreadyPaid = bill.payments
@@ -72,6 +74,7 @@ export class PaymentsService {
    * A QR code alone does NOT confirm payment.
    */
   confirmPayment(paymentId: string, confirmedByUserId: string, upiRef?: string): Payment {
+    const cleanRef = upiRef?.trim().slice(0, 60) || undefined;
     const pay = this.db.raw
       .prepare<[string], PaymentRow>('SELECT * FROM payments WHERE id=?')
       .get(paymentId) as PaymentRow | undefined;
@@ -81,27 +84,19 @@ export class PaymentsService {
     const now = new Date().toISOString();
     this.db.raw
       .prepare(`UPDATE payments SET status='confirmed', confirmed_by=?, confirmed_at=?, upi_ref=? WHERE id=?`)
-      .run(confirmedByUserId, now, upiRef ?? null, paymentId);
+      .run(confirmedByUserId, now, cleanRef ?? null, paymentId);
 
     this.db.raw
       .prepare(`INSERT INTO payment_audit(id,payment_id,action,performed_by,notes,created_at) VALUES(?,?,'confirmed',?,?,?)`)
-      .run(crypto.randomUUID(), paymentId, confirmedByUserId, upiRef ? `ref=${upiRef}` : null, now);
+      .run(crypto.randomUUID(), paymentId, confirmedByUserId, cleanRef ? `ref=${cleanRef}` : null, now);
 
     this.events.emit('payment.confirmed', {
       paymentId, billId: pay.bill_id,
       method: pay.method, amount: pay.amount, confirmedBy: confirmedByUserId,
     });
 
-    // Check if bill is fully paid → mark order complete
-    const bill = this.billing.getBill(pay.bill_id);
-    const totalPaid = bill.payments
-      .filter((p) => p.status === 'confirmed')
-      .reduce((s, p) => s + p.amount, 0)
-      + (bill.payments.find((p) => p.id === paymentId)?.status === 'confirmed' ? 0 : pay.amount);
-
-    if (totalPaid >= bill.grandTotal && bill.orderId) {
-      try { this.orders.completeOrder(bill.orderId); } catch { /* already completed */ }
-    }
+    // Fully paid → close EVERY order on this bill (a table bill can cover several orders)
+    this.billing.closeOrdersIfFullyPaid(pay.bill_id);
 
     this.logger.log(`Payment ${paymentId} confirmed by ${confirmedByUserId}`);
     return this.getPayment(paymentId);

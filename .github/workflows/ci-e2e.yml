@@ -1,0 +1,67 @@
+name: CI (Browser end-to-end)
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+jobs:
+  browser-e2e:
+    name: Browser tests on an empty data folder (fake network printer)
+    runs-on: ubuntu-latest
+
+    env:
+      PNPM_NO_RELEASE_AGE_POLICY: "true"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install pnpm
+        run: npm install -g pnpm@10.28.0
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared, server and web
+        run: |
+          pnpm --filter @restrobill/shared build
+          pnpm --filter @restrobill/server build
+          pnpm --filter @restrobill/web build
+
+      - name: Type-check
+        run: |
+          pnpm --filter @restrobill/server typecheck
+          pnpm --filter @restrobill/web typecheck
+          pnpm --filter @restrobill/e2e typecheck
+
+      - name: Server unit tests (KOT numbering restarts each day)
+        run: pnpm --filter @restrobill/server test
+
+      - name: Install the browser
+        run: pnpm --filter @restrobill/e2e exec playwright install --with-deps chromium
+
+      - name: Browser tests (empty data folder, screens only, fake printer on port 9100)
+        run: pnpm --filter @restrobill/e2e test
+
+      # The WhatsApp QR only exists when the real WhatsApp servers answer, so this check lives on its own.
+      # It cannot fail the build when WhatsApp is unreachable from the CI machine.
+      - name: WhatsApp QR shows on screen (needs internet to WhatsApp)
+        continue-on-error: true
+        env:
+          E2E_WHATSAPP_QR: "1"
+        run: pnpm --filter @restrobill/e2e exec playwright test tests/06-whatsapp.spec.ts
+
+      - name: Keep the test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            apps/e2e/report
+            apps/e2e/test-results
+          if-no-files-found: ignore

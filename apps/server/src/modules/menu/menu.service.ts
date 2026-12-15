@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   ConflictException,
+  BadRequestException,
   Logger,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
@@ -47,23 +48,46 @@ export class MenuService {
     ).map(this.mapCategory);
   }
 
-  createCategory(name: string, sortOrder = 0): MenuCategory {
+  private cleanCategoryName(name: unknown): string {
+    const n = typeof name === 'string' ? name.trim() : '';
+    if (n.length < 1 || n.length > 60) throw new BadRequestException('Category name must be 1 to 60 characters');
+    return n;
+  }
+
+  private assertCategoryNameFree(name: string, exceptId?: string): void {
+    const clash = this.db.raw
+      .prepare<[string], { id: string }>('SELECT id FROM menu_categories WHERE lower(name)=lower(?)')
+      .all(name) as { id: string }[];
+    if (clash.some((c) => c.id !== exceptId)) throw new ConflictException(`A category named "${name}" already exists`);
+  }
+
+  createCategory(nameRaw: string, sortOrder?: number): MenuCategory {
+    const name = this.cleanCategoryName(nameRaw);
+    this.assertCategoryNameFree(name);
+    const order = sortOrder ?? ((this.db.raw.prepare<[], { m: number | null }>('SELECT MAX(sort_order) m FROM menu_categories').get() as { m: number | null }).m ?? -1) + 1;
     const id = crypto.randomUUID();
     this.db.raw
       .prepare(`INSERT INTO menu_categories(id,name,sort_order,device_id) VALUES(?,?,?,?)`)
-      .run(id, name, sortOrder, this.db.deviceId);
+      .run(id, name, order, this.db.deviceId);
     return this.mapCategory(
       this.db.raw.prepare<[string], CategoryRow>('SELECT * FROM menu_categories WHERE id=?').get(id) as CategoryRow,
     );
   }
 
-  updateCategory(id: string, name: string, sortOrder: number, isActive: boolean): MenuCategory {
+  /** Rename and/or re-order/hide a category. Anything not given stays as it was. */
+  updateCategory(id: string, patch: { name?: string; sortOrder?: number; isActive?: boolean }): MenuCategory {
+    const current = this.db.raw.prepare<[string], CategoryRow>('SELECT * FROM menu_categories WHERE id=?').get(id) as CategoryRow | undefined;
+    if (!current) throw new NotFoundException('Category not found');
+    const name = patch.name === undefined ? current.name : this.cleanCategoryName(patch.name);
+    if (patch.name !== undefined) this.assertCategoryNameFree(name, id);
+    const sortOrder = patch.sortOrder ?? current.sort_order;
+    const isActive = patch.isActive === undefined ? current.is_active : patch.isActive ? 1 : 0;
     this.db.raw
       .prepare(`UPDATE menu_categories SET name=?,sort_order=?,is_active=? WHERE id=?`)
-      .run(name, sortOrder, isActive ? 1 : 0, id);
-    const row = this.db.raw.prepare<[string], CategoryRow>('SELECT * FROM menu_categories WHERE id=?').get(id) as CategoryRow | undefined;
-    if (!row) throw new NotFoundException('Category not found');
-    return this.mapCategory(row);
+      .run(name, sortOrder, isActive, id);
+    return this.mapCategory(
+      this.db.raw.prepare<[string], CategoryRow>('SELECT * FROM menu_categories WHERE id=?').get(id) as CategoryRow,
+    );
   }
 
   // ─── Items ────────────────────────────────────────────────────────────────
@@ -209,7 +233,12 @@ export class MenuService {
   // Expected columns: category, name, price_rupees, is_veg, cgst_rate, sgst_rate, description
   async csvImport(csv: string): Promise<{ imported: number; errors: string[] }> {
     const { parse } = await import('csv-parse/sync');
-    const rows = parse(csv, { columns: true, skip_empty_lines: true, trim: true }) as Record<string, string>[];
+    let rows: Record<string, string>[];
+    try {
+      rows = parse(csv.replace(/^\uFEFF/, ''), { columns: true, skip_empty_lines: true, trim: true }) as Record<string, string>[];
+    } catch (err) {
+      throw new BadRequestException(`The CSV file could not be read: ${(err as Error).message}`);
+    }
 
     let imported = 0;
     const errors: string[] = [];

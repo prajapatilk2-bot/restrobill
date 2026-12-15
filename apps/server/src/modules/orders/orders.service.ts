@@ -153,6 +153,20 @@ export class OrdersService {
       throw new ConflictException(`Cannot cancel items in status '${order.status}'`);
     }
 
+    if (!Array.isArray(itemIds) || itemIds.length === 0) throw new BadRequestException('No items chosen to cancel');
+    for (const itemId of itemIds) {
+      const it = order.items.find((i) => i.id === itemId);
+      if (!it) throw new BadRequestException('That item is not part of this order');
+      if (it.cancelledAt) throw new ConflictException('That item is already cancelled');
+      const onBill = this.db.raw
+        .prepare(
+          `SELECT 1 FROM bill_items bi JOIN bills b ON b.id = bi.bill_id
+           WHERE bi.order_item_id=? AND b.status <> 'void' LIMIT 1`,
+        )
+        .get(itemId);
+      if (onBill) throw new ConflictException('This item is already on a bill. Void the bill first.');
+    }
+
     const now = new Date().toISOString();
     this.db.transaction(() => {
       for (const itemId of itemIds) {
@@ -177,15 +191,27 @@ export class OrdersService {
     this.db.transaction(() => {
       this.db.raw.prepare(`UPDATE orders SET status='completed', updated_at=? WHERE id=?`).run(now, orderId);
       if (order.tableId) {
-        this.db.raw
-          .prepare(`UPDATE restaurant_tables SET status='cleaning', current_order_id=NULL, updated_at=? WHERE id=?`)
-          .run(now, order.tableId);
-        this.events.emit('table.status_changed', {
-          tableId: order.tableId,
-          oldStatus: 'occupied',
-          newStatus: 'cleaning',
-          currentOrderId: null,
-        });
+        // Another order may still be running on this table (e.g. placed after the bill was made).
+        const stillOpen = this.db.raw
+          .prepare<[string], { id: string }>(
+            `SELECT id FROM orders WHERE table_id=? AND status IN ('placed','served') ORDER BY created_at DESC LIMIT 1`,
+          )
+          .get(order.tableId) as { id: string } | undefined;
+        if (stillOpen) {
+          this.db.raw
+            .prepare(`UPDATE restaurant_tables SET status='occupied', current_order_id=?, updated_at=? WHERE id=?`)
+            .run(stillOpen.id, now, order.tableId);
+        } else {
+          this.db.raw
+            .prepare(`UPDATE restaurant_tables SET status='cleaning', current_order_id=NULL, updated_at=? WHERE id=?`)
+            .run(now, order.tableId);
+          this.events.emit('table.status_changed', {
+            tableId: order.tableId,
+            oldStatus: 'occupied',
+            newStatus: 'cleaning',
+            currentOrderId: null,
+          });
+        }
       }
       this.events.emit('order.completed', { orderId });
     });

@@ -1,0 +1,15 @@
+{
+  "name": "@restrobill/e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Browser end-to-end tests: empty data folder, screens only, fake network printer",
+  "scripts": {
+    "test": "playwright test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.5.4"
+  }
+}

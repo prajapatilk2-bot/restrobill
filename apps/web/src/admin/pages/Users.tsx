@@ -57,12 +57,12 @@ export default function UsersPage() {
         <div className="space-y-4">
           <div>
             <label className="text-sm font-medium text-gray-700">Name</label>
-            <input className="mt-1 w-full border rounded-lg px-3 py-2 text-sm"
+            <input className="mt-1 w-full border rounded-lg px-3 py-2 text-sm" aria-label="Staff name"
               value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
           </div>
           <div>
             <label className="text-sm font-medium text-gray-700">Role</label>
-            <select className="mt-1 w-full border rounded-lg px-3 py-2 text-sm"
+            <select className="mt-1 w-full border rounded-lg px-3 py-2 text-sm" aria-label="Staff role"
               value={form.role} onChange={(e) => setForm((f) => ({ ...f, role: e.target.value as UserRole }))}>
               <option value="admin">Admin</option>
               <option value="cashier">Cashier</option>
@@ -71,7 +71,7 @@ export default function UsersPage() {
           </div>
           <div>
             <label className="text-sm font-medium text-gray-700">PIN (4–8 digits)</label>
-            <input type="password" inputMode="numeric" maxLength={8} className="mt-1 w-full border rounded-lg px-3 py-2 text-sm"
+            <input type="password" inputMode="numeric" maxLength={8} className="mt-1 w-full border rounded-lg px-3 py-2 text-sm" aria-label="Staff PIN"
               value={form.pin} onChange={(e) => setForm((f) => ({ ...f, pin: e.target.value }))} />
           </div>
           <Button className="w-full" onClick={() => create.mutate()} loading={create.isPending}>Create</Button>

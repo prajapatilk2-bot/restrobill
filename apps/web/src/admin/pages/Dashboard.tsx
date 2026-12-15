@@ -23,9 +23,11 @@ export default function DashboardPage() {
     refetchInterval: 30_000,
   });
 
+  // "Today" = since midnight on this computer's clock (the billing PC)
+  const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
   const { data: todayBills = [] } = useQuery({
-    queryKey: ['bills', 'today'],
-    queryFn: () => billing.listAll(),
+    queryKey: ['bills', 'today', startOfToday.toISOString()],
+    queryFn: () => billing.listSince(startOfToday.toISOString()),
     refetchInterval: 30_000,
   });
 
@@ -35,9 +37,13 @@ export default function DashboardPage() {
     refetchInterval: 15_000,
   });
 
-  const todayRevenue = todayBills
-    .filter((b) => b.status === 'finalized')
-    .reduce((s, b) => s + b.grandTotal, 0);
+  // Voided bills never count. Money is "paid" only when the cashier has confirmed the payment.
+  const liveBills = todayBills.filter((b) => b.status === 'finalized');
+  const paidOf = (b: (typeof liveBills)[number]) =>
+    Math.min(b.grandTotal, b.payments.filter((p) => p.status === 'confirmed').reduce((sum, p) => sum + p.amount, 0));
+  const todayPaid = liveBills.reduce((sum, b) => sum + paidOf(b), 0);
+  const todayUnpaid = liveBills.reduce((sum, b) => sum + (b.grandTotal - paidOf(b)), 0);
+  const unpaidCount = liveBills.filter((b) => paidOf(b) < b.grandTotal).length;
 
   return (
     <div className="p-6 space-y-6">
@@ -67,10 +73,11 @@ export default function DashboardPage() {
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-        <StatCard label="Today's Revenue" value={`₹${(todayRevenue / 100).toFixed(2)}`} color="green" />
-        <StatCard label="Bills Today" value={String(todayBills.filter(b => b.status === 'finalized').length)} color="blue" />
-        <StatCard label="Active Tables" value={String(activeOrders.length)} color="orange" />
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <StatCard testId="stat-paid" label="Paid today (money received)" value={`₹${(todayPaid / 100).toFixed(2)}`} color="green" />
+        <StatCard testId="stat-unpaid" label={`Unpaid today (${unpaidCount} bill${unpaidCount === 1 ? '' : 's'} waiting for payment)`} value={`₹${(todayUnpaid / 100).toFixed(2)}`} color="red" />
+        <StatCard testId="stat-bills" label="Bills Today" value={String(liveBills.length)} color="blue" />
+        <StatCard testId="stat-orders" label="Open Orders" value={String(activeOrders.length)} color="orange" />
       </div>
 
       {/* Active orders */}
@@ -99,14 +106,15 @@ export default function DashboardPage() {
   );
 }
 
-function StatCard({ label, value, color }: { label: string; value: string; color: string }) {
+function StatCard({ label, value, color, testId }: { label: string; value: string; color: string; testId?: string }) {
   const cls = {
+    red:   'bg-red-50 border-red-200 text-red-700',
     green: 'bg-green-50 border-green-200 text-green-700',
     blue:  'bg-blue-50 border-blue-200 text-blue-700',
     orange:'bg-orange-50 border-orange-200 text-orange-700',
   }[color] ?? 'bg-gray-50 border-gray-200 text-gray-700';
   return (
-    <div className={`rounded-xl border p-4 ${cls}`}>
+    <div className={`rounded-xl border p-4 ${cls}`} data-testid={testId}>
       <div className="text-2xl font-bold">{value}</div>
       <div className="text-sm mt-1 opacity-80">{label}</div>
     </div>
