@@ -36,8 +36,10 @@ export default function LoginPage() {
     if (!selectedUserId || !pin) { toast.error('Select user and enter PIN'); return; }
     setLoading(true);
     try {
-      await login(selectedUserId, pin);
-      navigate('/admin/dashboard');
+      const mustChangePin = await login(selectedUserId, pin);
+      // an administrator who still has the default PIN goes to the first-run wizard (forced PIN change)
+      const role = users.find((u) => u.id === selectedUserId)?.role;
+      navigate(mustChangePin && role === 'admin' && location.pathname.startsWith('/admin') ? '/admin/welcome' : '/admin/dashboard');
     } catch (err) {
       toast.error((err as Error).message || 'Login failed');
     } finally {

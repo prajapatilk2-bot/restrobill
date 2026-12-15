@@ -15,6 +15,9 @@ import SettingsPage from './pages/Settings';
 import TablesPage from './pages/Tables';
 import WhatsAppPage from './pages/WhatsApp';
 import CloudSyncPage from './pages/CloudSync';
+import WelcomePage from './pages/Welcome';
+import SharePage from './pages/Share';
+import SystemPage from './pages/System';
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5000 } } });
 
@@ -27,6 +30,7 @@ function Layout() {
     { to: '/admin/users',     label: '👤 Staff' },
     { to: '/admin/settings',  label: '⚙️ Settings' },
     { to: '/admin/whatsapp',  label: '💬 WhatsApp' },
+    { to: '/admin/system',    label: '🛠️ System' },
     { to: '/admin/cloud',     label: '☁️ Cloud Sync' },
   ];
   return (
@@ -59,6 +63,7 @@ function Layout() {
           <Route path="users"     element={<UsersPage />} />
           <Route path="settings"   element={<SettingsPage />} />
           <Route path="whatsapp"  element={<WhatsAppPage />} />
+          <Route path="system"    element={<SystemPage />} />
           <Route path="cloud"     element={<CloudSyncPage />} />
           <Route path="*"         element={<Navigate to="dashboard" replace />} />
         </Routes>
@@ -84,6 +89,8 @@ function App() {
     <BrowserRouter>
       <Toaster position="top-right" />
       <Routes>
+        <Route path="/admin/welcome" element={<WelcomePage />} />
+        <Route path="/admin/share" element={<SharePage />} />
         <Route path="/admin/login" element={!token ? <LoginPage /> : <Navigate to="/admin/dashboard" replace />} />
         <Route path="/admin/*"     element={token ? <Layout /> : <Navigate to="/admin/login" replace />} />
         <Route path="*"            element={<Navigate to="/admin/dashboard" replace />} />

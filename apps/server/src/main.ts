@@ -1,3 +1,4 @@
+import './bootstrap-env';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { WsAdapter } from '@nestjs/platform-ws';

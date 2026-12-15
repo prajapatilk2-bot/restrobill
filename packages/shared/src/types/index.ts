@@ -325,6 +325,8 @@ export interface AuthLoginRequest {
 export interface AuthLoginResponse {
   token: string;
   user: User;
+  /** true while the person still uses the PIN they were given (the default 0000) */
+  requirePinChange?: boolean;
 }
 
 export interface WsMessage<T = unknown> {

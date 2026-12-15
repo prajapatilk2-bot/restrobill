@@ -8,6 +8,7 @@ import {
   Param,
   HttpCode,
   UseGuards,
+  BadRequestException,
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard, RolesGuard, Roles, CurrentUser } from './guards';
@@ -50,6 +51,7 @@ export class AuthController {
   @Patch('me/pin')
   @UseGuards(JwtAuthGuard)
   async changeMyPin(@CurrentUser() user: JwtPayload, @Body() dto: UpdatePinDto) {
+    if (dto.newPin === '0000') throw new BadRequestException('Please choose a PIN other than 0000.');
     await this.auth.updatePin(user.sub, dto.newPin);
     return { ok: true };
   }
@@ -78,6 +80,7 @@ export class AuthController {
   @UseGuards(RolesGuard)
   @Roles('admin')
   updatePin(@Param('id') id: string, @Body() dto: UpdatePinDto) {
+    if (dto.newPin === '0000') throw new BadRequestException('Please choose a PIN other than 0000.');
     return this.auth.updatePin(id, dto.newPin);
   }
 
