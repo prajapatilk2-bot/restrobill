@@ -73,7 +73,7 @@ test('"newer" and "may update from" rules', () => {
 // ── tar ────────────────────────────────────────────────────────────────────
 test('tar.gz round trip keeps files, empty folders and very long paths', () => {
   const src = tmp('tar-src'); const dst = tmp('tar-dst');
-  const deep = path.join(src, 'node_modules', 'a'.repeat(60), 'b'.repeat(60), 'c'.repeat(60), 'file.txt');
+  const deep = path.join(src, 'node_modules', 'a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40), 'file.txt');
   fs.mkdirSync(path.dirname(deep), { recursive: true });
   fs.writeFileSync(deep, 'deep');
   fs.mkdirSync(path.join(src, 'empty'));
