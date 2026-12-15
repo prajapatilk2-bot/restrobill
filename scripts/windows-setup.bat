@@ -122,7 +122,9 @@ nssm stop   %SERVICE_NAME% >nul 2>&1
 nssm remove %SERVICE_NAME% confirm >nul 2>&1
 
 set NODE_EXE=
-for /f "delims=" %%i in ('where node') do set "NODE_EXE=%%i"
+for /f "delims=" %%i in ('where node') do (
+    if not defined NODE_EXE set "NODE_EXE=%%i"
+)
 
 nssm install %SERVICE_NAME% "%NODE_EXE%"
 nssm set %SERVICE_NAME% AppDirectory   "%APP_DIR%"
