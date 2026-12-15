@@ -1,0 +1,227 @@
+# Cloud is PRIMARY, the billing PC is the EMERGENCY copy – the plan
+
+Status: **Stage A (plan).** Nothing in this document is built yet. It replaces the design in `docs/CLOUD_SYNC.md`
+(PR #8), where the billing PC was the only place that wrote orders and the cloud was just a backup and an owner view.
+The owner asked for the opposite, twice. This plan builds what the owner asked for, and says plainly what it costs and
+where it can hurt.
+
+Words used here: **cloud** = the server on the internet (Render + Neon). **PC** = the billing PC in the shop.
+**Emergency mode** = staff screens talk to the PC because the cloud is not answering.
+
+---
+
+## 1. What changes, in one picture
+
+| | Today (PR #8) | Wanted |
+|---|---|---|
+| Waiter phones, POS, admin open… | the PC's address (`http://192.168…`) | the **cloud** address (`https://….onrender.com`) |
+| Orders, KOT, bills, payments are written to… | the PC | the **cloud database** |
+| The PC is… | the boss | a **standby copy** that can take over |
+| If the internet or the cloud is down… | nothing changes (PC is the boss) | screens **switch to the PC by themselves** |
+| Printers | PC prints directly | the cloud cannot reach a shop printer, so a **print agent on the PC** collects the jobs and prints |
+
+Honest consequence: **normal days now depend on the internet and on the cloud.** A free Render + Neon setup sleeps and
+wakes slowly. The emergency copy exists exactly because of that. Section 9 says when to pay for a better plan.
+
+---
+
+## 2. The rules (the 10 things the owner asked for), in plain words, with how each is done
+
+1. **Normal day.** Everyone opens the cloud address. Orders, KOT, bills, payments are saved in the cloud database
+   before the screen says "done".
+2. **The PC is a standby.** It runs the same app with its own database and keeps a current copy of the restaurant:
+   menu, tables, staff (with PIN hashes), settings, open orders, open bills. Staff can log in on the PC with a PIN with no
+   internet. The copy is pulled by the PC over an outgoing HTTPS connection (no router changes in the shop).
+3. **Automatic emergency switch.** Every screen checks the cloud. If the cloud does not answer for N seconds
+   (default **15**, a setting), the screen moves to the PC address by itself and shows an orange bar
+   **"EMERGENCY MODE – local server"**. There is also a button **"Use local server now"**. If the cloud is only *waking up*
+   (free Render needs up to about a minute), the screen shows **"Cloud is waking up…"** first and does **not** throw
+   anything away.
+4. **No order lost, none doubled.** Every order gets its identity number **once**, when the waiter presses the button
+   on the phone, and keeps it through every retry (today's waiter app makes a new one with `Date.now()` on every
+   try – that is a bug that would double orders). An unsent order waits inside the phone's browser (IndexedDB) and is retried.
+   The server accepts the same order number only once.
+5. **Automatic return.** When the cloud has been healthy for **60 seconds** *and* everything the PC wrote during the
+   outage has been uploaded and confirmed by the cloud, screens go back to the cloud and show a green **"Back on cloud"**.
+   Anything that clashes is **not** merged silently: the owner sees it on a screen.
+6. **No clashes.** Two separate number series, append-only records, and one clear rule for tables (section 6).
+7. **Printing.** A small **print agent** inside the PC app asks the cloud for waiting print jobs, prints them on the PC's
+   printers (using the Printer Setup screen), and reports back. A job is printed **at most once**; if the PC cannot be
+   sure, the job is shown in the Print Queue for a human (section 7). In emergency mode the PC prints directly.
+8. **WhatsApp stays on the PC.** Cloud datacenter addresses get blocked by WhatsApp. The cloud puts messages in a
+   queue; the PC agent sends them.
+9. **Free-plan reality.** The PC pings the cloud during opening hours so it does not fall asleep. Every screen has a
+   **cloud status light**. A simple page tells the owner when a cheap paid plan is worth it.
+10. **Security.** HTTPS only, a real JWT secret, PIN lockout, separation between restaurants tested, no secrets in the
+    repository. The owner types every password and key into Render/Neon/the PC; nobody pastes them into chat.
+
+---
+
+## 3. The biggest decision: how does the cloud hold the data? (needs your answer)
+
+Today the app on the PC is written for **SQLite** (a file database, used in a simple one-step-at-a-time style in about
+eight service files). The cloud must use **PostgreSQL on Neon**, because Render's free plan **forgets any file** when it
+restarts or sleeps. There are three ways to bridge that:
+
+| Option | What it means | Good | Bad |
+|---|---|---|---|
+| **1. Two copies of the business code** | Rewrite orders/KOT/bills/payments/menu/login for Postgres in `apps/cloud` and keep the PC version too | cloud code is "native" | **Two implementations of money rules that must always agree.** Every future fix is done twice. Highest long-term risk. |
+| **2. Port the app to run on both SQLite and Postgres** | One app, but every query must work in both and become asynchronous | one code path per feature | Biggest rewrite; two SQL dialects to test forever; many rules (number series, locks) behave differently in Postgres |
+| **3. Same app everywhere, Postgres is the safe store (recommended)** | The cloud runs the **same app** (same code, same SQLite engine, kept in memory). **Every committed change is first saved to Neon, then the screen is told "done".** When the cloud wakes up it rebuilds its working copy from Neon. | one set of business rules; the PC standby is the same app; reuses what PR #8 already built (change capture, entity store, pairing, backup) | needs a "rebuild from Neon" step and a rule "no answer until Neon has it"; only **one** cloud instance may run (fine for one restaurant on Render free/Starter) |
+
+**Recommendation: Option 3.** In words: *the cloud keeps the restaurant in memory for speed, but Neon is the truth. If
+the cloud restarts, nothing is lost, because a screen is only told "saved" after Neon has the change.* If Neon cannot be
+reached, the cloud answers "not saved" (never "done"), and the screen retries or switches to emergency mode.
+
+What PR #8 gives us for free: every change to orders/KOT/bills/payments/menu/tables/users/settings is already captured
+by database triggers into an outbox; the entity store in Postgres; one-time pairing codes and revocable device
+credentials; encrypted daily backup and restore; the browser test setup with a real PC and a real PostgreSQL.
+What is new: **applying** stored changes back into the app's tables (needed both for the cloud rebuild and for the standby
+PC), and the live write path "save to Neon first".
+
+**Where one restaurant per cloud?** This plan assumes **one Render service + one Neon database per restaurant**, in the
+owner's own accounts. Separation between restaurants is then by construction (different databases) and is also tested.
+If you want **one cloud for many restaurants** (a business of your own), say so now – that is a different, bigger design.
+
+---
+
+## 4. How a screen switches to the PC (a browser rule that shapes the design)
+
+A web page opened from **https** (the cloud) is **not allowed** to call an **http** address (the PC, `http://192.168…`).
+Browsers block it ("mixed content"). So a screen cannot just "talk to the other server". Instead:
+
+1. Every screen (waiter, POS, admin, kitchen) loads from the cloud and **installs itself as an offline-capable app**
+   (a *service worker* keeps the screen files in the phone), so the screen still opens when the cloud is down.
+2. It checks the cloud every few seconds (`/healthz`). Not answering for N seconds → it **navigates the whole page** to the
+   PC address (a navigation to http is allowed). The PC address is stored in the phone after the first load (the owner
+   sets it once in Admin).
+3. **Unsent orders** live in the browser of the *cloud* address, which the PC page cannot read. So the PC page opens a hidden
+   frame of the cloud screen (https inside http is allowed) and **receives the unsent orders from it**, then sends them to the
+   PC. Every order keeps its original identity number, so nothing is doubled.
+4. Staff are **already logged in** after the switch: the login token is signed with the same secret on cloud and PC.
+   If that fails, they log in again with their PIN (works offline on the PC).
+5. Going back is a normal navigation from the PC page to the cloud address.
+
+Limits to say out loud: emergency mode only works for phones **on the shop's Wi-Fi** (not on mobile data); a **brand-new**
+phone that never opened the cloud screen must use the PC address bookmark; if the PC is also off, there is no ordering.
+
+---
+
+## 5. Numbers (no clashes)
+
+* **Bills:** the cloud uses `INV-C-2026-27-0001, 0002, …` and the PC (emergency) uses `INV-L-2026-27-0001, …`. Two series,
+  each without gaps in itself. *Ask your accountant that two series are fine for your GST filing – this is normal, but it is
+  a tax question, not a software one.*
+* **KOT numbers:** running numbers per day as today, but with a letter: `C12` from the cloud, `L3` from the PC.
+* **Everything else** (orders, order lines, KOTs, bills, payments) has a unique identity made on the device, so the same
+  record can never be stored twice.
+
+## 6. Who wins when both sides changed something
+
+| Thing | Rule |
+|---|---|
+| Orders, order lines, KOTs, bills, payments | **Only ever added, never edited.** The cloud and the PC just add their records together. Same identity = same record = stored once. |
+| "Completed", "voided", "payment confirmed", "item cancelled" | One-way switches. Once on, they stay on (a void on either side is a void). |
+| A **table's** status/current order (edited on both sides) | **The side that holds the open bill wins.** The other change is not applied and is **shown to the owner** on the Conflicts screen. |
+| Menu, prices, staff, settings changed on both sides | Changes during an outage are shown to the owner as conflicts; nothing is merged silently. |
+| Past bills and price snapshots | Never changed by anyone (same as today). |
+
+---
+
+## 6a. Standby copy and staff PINs
+
+The PC pulls from the cloud: menu, tables, staff, settings, open orders, open bills. Staff PINs are stored only as
+**hashes** and travel only over HTTPS with the PC's own revocable credential. **Risk to know:** a 4-digit PIN has only
+10,000 possibilities, so a leaked hash could be guessed. Recommended fix (in stage C): mix a **secret that only you know**
+(typed once into Render and once into the PC) into every hash, so a stolen database alone is useless; and ask staff for
+6-digit PINs. This changes how existing PINs are stored (they are re-hashed the next time each person logs in).
+
+## 7. Printing from a cloud
+
+The cloud cannot reach a printer in the shop. So the **PC print agent** makes an *outgoing* HTTPS call to the cloud
+every second or two (long waiting), takes the next print job, prints it using the printer setup on the PC, and confirms.
+"Exactly once" in plain words: the cloud gives a job to **one** agent only (a lease), the agent remembers it started the
+job **before** it sends bytes, and confirms **after**. If the PC dies at the worst moment (bytes sent, no confirmation) the
+ticket might or might not be on paper – the software cannot know – so it is **shown in the Print Queue as "check this one"**
+and never silently printed twice or silently dropped. In emergency mode the PC prints by itself, as it does today. Browser
+printing (A4/laser) works from the cloud screen directly.
+
+## 8. WhatsApp
+Stays on the PC (its session files never leave it). The cloud queues the message; the agent sends it and reports back.
+
+---
+
+## 9. Free plans: the honest version
+
+* Render free **sleeps after about 15 minutes without visitors** and needs up to about a minute to wake. Neon free
+  also sleeps and wakes in a second or two. The PC will ping the cloud during opening hours so it rarely sleeps, and every
+  screen shows a status light (green / waking up / emergency).
+* **Free plans are not good for a busy rush.** Slow wake-ups, limited power, no promises. Use them to try the system.
+* The in-app page **"Free or paid?"** will say, in simple words: pay for the small Render plan that never sleeps when you
+  (a) take orders every day, (b) have more than a few staff phones, (c) have ever seen "cloud is waking up" in service
+  time, or (d) lose more than a few minutes to it. A Neon paid plan is worth it when the database keeps sleeping or hits
+  the free storage/time limits. (Prices change – the page will link to the current price pages, not quote numbers.)
+
+## 10. Security
+HTTPS only (Render provides it; the app refuses plain http on the cloud). A real `JWT_SECRET` typed by the owner (the app
+refuses to start on the cloud with the sample value). PIN lockout (already there; the lock now also works on the cloud).
+Separation between restaurants is by separate databases and tested. No secrets in the repository; the PC and the cloud
+read them from environment variables the owner types.
+
+---
+
+## 11. Stages (one draft PR each; none merged by me)
+
+| Stage | What is built | Main proof |
+|---|---|---|
+| **A** | This plan | You read it and answer section 13 |
+| **B** | Cloud serves **admin, POS and waiter** apps and takes **all writes**; staff login (PIN, lockout, JWT) on the cloud; "save to Neon before saying done"; rebuild-from-Neon on start; number series `C`; idempotency key made once per order | Three-part browser tests (cloud on PostgreSQL, PC on SQLite, fake printer) – normal day, restart of the cloud loses nothing, second restaurant cannot see the first |
+| **C** | **PC standby copy**, staff PIN sync (with the secret mixed in), **print agent**, WhatsApp via the agent, series `L` | PIN login on the PC with no internet; a ticket printed once; menu changed on cloud appears on the PC |
+| **D** | Automatic **switch**, **return**, browser **offline queue** (IndexedDB), conflict screen, keep-alive ping, status light, "Free or paid?" page | Kill the cloud in the middle of "Send Order"; order made on the PC; cloud back, data uploaded, no duplicates; numbering; cold-start delay |
+| **E** | Deploy guide (Render + Neon, step by step in simple words, screenshots *described*) and the **real deployment done together with you** | Run on the real Render + Neon with you (I cannot do this alone: you must create the accounts and type the keys) |
+
+### What the tests will be (all browser, empty data, screens only)
+Three running parts: **cloud** (this app, PostgreSQL), **PC** (this app, SQLite), **fake printer** on port 9100. Cases:
+normal day · cloud killed during an order · order made on the PC · cloud back and data uploaded with no duplicates ·
+numbering · printed once · staff login on the PC with no internet · a slow cold start ("waking up", nothing lost).
+
+**Honesty about test limits (will be repeated in every report):** the tests use a **local PostgreSQL**, not real Neon, and a
+local copy of the cloud app, not real Render. They cannot prove how real Render/Neon behave (sleep/wake times, TLS,
+limits, the pooler). That is checked only in stage E, together with you.
+
+---
+
+## 12. Risks, biggest first
+
+1. **Option 3 is a large piece of work** and the most dangerous part is "never say done before Neon has it" plus the rebuild.
+   Mitigation: build it first (stage B) and attack it with tests that kill the cloud at the worst moments.
+2. **The internet becomes a daily dependency.** A weak shop internet line hurts every order, not just reports. If it is
+   often down, emergency mode will be used often. (Consider a second internet line or a mobile hotspot for the PC.)
+3. **Two sides, two number series, two tables rules** – clear in theory, but real shops produce odd cases. That is why the
+   Conflicts screen exists and why nothing is merged silently.
+4. **Browser limits** (section 4): mixed content, phones on mobile data, brand-new phones. These are rules of the web, not bugs.
+5. **PIN hashes in the cloud** (section 6a).
+6. **Free plan wake-ups in service time.** The honest answer is a paid plan (section 9).
+7. **One cloud instance only.** Starting two copies of the cloud app would break the "memory + Neon" design. Render free/Starter run one.
+
+## 13. Open questions (my recommended answer first)
+
+1. **Data design:** OK to go with **Option 3** (same app, Neon is the safe store)? *Recommended: yes.*
+2. **One cloud per restaurant** (your own Render + Neon), not one cloud for many restaurants? *Recommended: yes.*
+3. **Two bill series** `INV-C-…` / `INV-L-…`: has your accountant agreed? (If not, an alternative is to give each side its own
+   *block* of numbers, but that is harder to explain.) *Recommended: two series.*
+4. **Emergency time:** 15 seconds default – and the 60 seconds "healthy" wait before going back – fine?
+5. **PIN secret** (section 6a): OK to add a secret that you type once into Render and once into the PC, and to ask for
+   6-digit PINs? *Recommended: yes.*
+6. **Which paid plan to plan for?** If service time must be reliable from day one, should stage E assume the small paid
+   Render plan instead of free?
+7. **Printer setup:** the new Printer Setup (kitchen/bill printers, browser printing, kitchen screen) is in a separate PR that is
+   not merged yet. The print agent will use it, so that PR should be merged before stage C.
+8. **PR #8 pieces:** keep the owner page, entity store, pairing, backup/restore and tests (reused); retire the idea that the PC
+   is the only writer. Anything you want kept exactly as it is?
+
+## 14. What happens to the PR #8 work
+Reused: change capture (triggers), the Postgres entity store, one-time pairing codes and revocable credentials, encrypted
+backup + restore, the owner page, the three-part test harness.
+Replaced: "the PC uploads, the cloud only stores" becomes "the cloud writes first, the PC copies". `docs/CLOUD_SYNC.md` gets a
+note pointing here.
