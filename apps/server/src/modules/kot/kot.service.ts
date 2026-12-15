@@ -8,6 +8,30 @@ import { EscPosBuilder } from '../printing/escpos';
 import type { KotTicket, KotItem, DomainEvent } from '@restrobill/shared';
 import type { OrderPlacedPayload, OrderItemAddedPayload, OrderItemCancelledPayload } from '@restrobill/shared';
 
+/** The restaurant's calendar day (in its own timezone) as YYYY-MM-DD. */
+export function kotDayKey(nowIso: string, timezone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone || 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(new Date(nowIso));
+  } catch {
+    return nowIso.slice(0, 10);
+  }
+}
+
+/** Next running number for that day (1 for the first KOT of a new day). */
+export function takeNextKotNumber(
+  raw: { prepare(sql: string): { get(...a: unknown[]): unknown; run(...a: unknown[]): unknown } },
+  dayKey: string,
+): number {
+  const key = `kot_${dayKey}`;
+  const row = raw.prepare('SELECT current_value FROM sequences WHERE key=?').get(key) as { current_value: number } | undefined;
+  const next = (row?.current_value ?? 0) + 1;
+  if (row) raw.prepare('UPDATE sequences SET current_value=? WHERE key=?').run(next, key);
+  else raw.prepare('INSERT INTO sequences(key,current_value) VALUES(?,?)').run(key, next);
+  return next;
+}
+
 interface KotRow {
   id: string; order_id: string; table_id: string | null; table_name: string | null;
   waiter_name: string; kot_number: number; is_cancel: number; is_reprint: number;
@@ -71,16 +95,12 @@ export class KotService implements OnModuleInit {
       ? (this.db.raw.prepare<[string], { name: string }>('SELECT name FROM restaurant_tables WHERE id=?').get(orderRow.table_id) as { name: string } | undefined)
       : undefined;
 
-    // Sequential KOT number per order
-    const kotCount = (
-      this.db.raw.prepare<[string], { n: number }>('SELECT COUNT(*) n FROM kots WHERE order_id=?').get(orderId) as { n: number }
-    ).n;
-    const kotNumber = kotCount + 1;
-
     const kotId = crypto.randomUUID();
     const now = new Date().toISOString();
+    let kotNumber = 0;
 
     this.db.transaction(() => {
+      kotNumber = this.nextDailyKotNumber(now);
       this.db.raw
         .prepare(
           `INSERT INTO kots(id,order_id,table_id,table_name,waiter_name,kot_number,is_cancel,is_reprint,created_at,device_id)
@@ -125,6 +145,14 @@ export class KotService implements OnModuleInit {
     return ticket;
   }
 
+  /**
+   * Running KOT number for the restaurant's day: 1, 2, 3 … and back to 1 the next day.
+   * Called inside the KOT transaction; SQLite runs one writer at a time, so two KOTs never share a number.
+   */
+  private nextDailyKotNumber(nowIso: string): number {
+    return takeNextKotNumber(this.db.raw, kotDayKey(nowIso, this.settings.get().timezone));
+  }
+
   async reprintKot(kotId: string): Promise<void> {
     const ticket = this.getKot(kotId);
     const bytes = this.buildKotBytes(ticket, true);
@@ -142,7 +170,7 @@ export class KotService implements OnModuleInit {
 
   listKots(orderId: string): KotTicket[] {
     return (
-      this.db.raw.prepare<[string], KotRow>('SELECT * FROM kots WHERE order_id=? ORDER BY kot_number').all(orderId) as KotRow[]
+      this.db.raw.prepare<[string], KotRow>('SELECT * FROM kots WHERE order_id=? ORDER BY created_at, rowid').all(orderId) as KotRow[]
     ).map(this.mapKot.bind(this));
   }
 

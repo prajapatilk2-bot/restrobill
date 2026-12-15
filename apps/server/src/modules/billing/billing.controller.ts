@@ -11,8 +11,8 @@ export class BillingController {
   constructor(private readonly billing: BillingService) {}
 
   @Get()
-  list(@Query('limit') limit?: string, @Query('tableId') tableId?: string) {
-    return this.billing.listBills(limit ? parseInt(limit, 10) : 50, tableId);
+  list(@Query('limit') limit?: string, @Query('tableId') tableId?: string, @Query('since') since?: string) {
+    return this.billing.listBills(limit ? parseInt(limit, 10) : 50, tableId, since);
   }
 
   @Get(':id')

@@ -56,6 +56,8 @@ export interface CreateBillInput {
   createdByUserId: string;
   /** Role of creator – used to enforce discount limits */
   createdByRole?: 'admin' | 'cashier' | 'waiter';
+  /** Bill exactly these order items (used when a bill is re-issued). */
+  orderItemIds?: string[];
   /** Override items for manual/takeaway bills */
   manualItems?: {
     itemName: string; variantName?: string; quantity: number;
@@ -81,18 +83,7 @@ export class BillingService {
     let input = inputArg;
     const s = this.settings.get();
 
-    // Cashier discount limit
-    if (input.discountValue && input.discountType && input.createdByRole === 'cashier') {
-      const maxBps = s.cashierDiscountMaxBps;
-      if (maxBps > 0) {
-        if (input.discountType === 'percent' && input.discountValue > maxBps) {
-          throw new ForbiddenException(
-            `Cashier discount limit is ${maxBps / 100}%. Request admin approval for larger discounts.`,
-          );
-        }
-        // For flat discounts, check as % of estimated subtotal later (allow here, enforced by billing audit)
-      }
-    }
+    this.validateDiscountShape(input);
 
     const billId = crypto.randomUUID();
     const now = new Date().toISOString();
@@ -103,48 +94,51 @@ export class BillingService {
       quantity: number; unitPrice: number; cgstRate: number; sgstRate: number;
     }[] = [];
 
-    // If tableId given (no specific orderId), aggregate ALL active orders for that table
-    if (!input.orderId && input.tableId && !input.manualItems) {
-      const activeOrderRows = this.db.raw.prepare<[string], { id: string }>(
-        `SELECT id FROM orders WHERE table_id=? AND status IN ('placed','served') ORDER BY created_at ASC`
-      ).all(input.tableId) as { id: string }[];
-      for (const row of activeOrderRows) {
-        const order = this.orders.getOrder(row.id);
-        for (const item of order.items) {
-          if (item.cancelledAt) continue;
-          const addonTotal = item.addons.reduce((s, a) => s + a.addonPrice * a.quantity, 0);
-          const unitPrice = item.unitPrice + addonTotal;
-          lines.push({
-            orderItemId: item.id,
-            itemName: item.menuItemName + (item.addons.length ? ` +add-ons` : ''),
-            variantName: item.variantName,
-            quantity: item.quantity,
-            unitPrice,
-            cgstRate: item.cgstRate,
-            sgstRate: item.sgstRate,
-          });
-        }
-      }
-      // Record only the latest orderId on the bill row for reference
-      if (activeOrderRows.length > 0) {
-        input = { ...input, orderId: activeOrderRows[activeOrderRows.length - 1].id };
-      }
-    } else if (input.orderId) {
-      const order = this.orders.getOrder(input.orderId);
+    const pushOrderItems = (order: ReturnType<OrdersService['getOrder']>): boolean => {
+      let any = false;
       for (const item of order.items) {
         if (item.cancelledAt) continue;
-        const addonTotal = item.addons.reduce((s, a) => s + a.addonPrice * a.quantity, 0);
-        const unitPrice = item.unitPrice + addonTotal;
+        if (this.isOnLiveBill(item.id)) continue; // never bill the same item twice
+        const addonTotal = item.addons.reduce((sum, a) => sum + a.addonPrice * a.quantity, 0);
         lines.push({
           orderItemId: item.id,
           itemName: item.menuItemName + (item.addons.length ? ` +add-ons` : ''),
           variantName: item.variantName,
           quantity: item.quantity,
-          unitPrice,
+          unitPrice: item.unitPrice + addonTotal,
           cgstRate: item.cgstRate,
           sgstRate: item.sgstRate,
         });
+        any = true;
       }
+      return any;
+    };
+
+    if (input.orderItemIds && input.orderItemIds.length > 0) {
+      // Re-issue: bill exactly the items of the voided bill (works even after the orders were completed)
+      const orderIdsSeen: string[] = [];
+      for (const itemId of input.orderItemIds) {
+        const row = this.db.raw.prepare<[string], { order_id: string }>('SELECT order_id FROM order_items WHERE id=?').get(itemId) as { order_id: string } | undefined;
+        if (row && !orderIdsSeen.includes(row.order_id)) orderIdsSeen.push(row.order_id);
+      }
+      const wanted = new Set(input.orderItemIds);
+      for (const oid of orderIdsSeen) {
+        const order = this.orders.getOrder(oid);
+        pushOrderItems({ ...order, items: order.items.filter((i) => wanted.has(i.id)) });
+      }
+      if (orderIdsSeen.length > 0) input = { ...input, orderId: orderIdsSeen[orderIdsSeen.length - 1] };
+    } else if (!input.orderId && input.tableId && !input.manualItems) {
+      // Table bill: every order of the CURRENT sitting (placed/served) that is not billed yet
+      const activeOrderRows = this.db.raw.prepare<[string], { id: string }>(
+        `SELECT id FROM orders WHERE table_id=? AND status IN ('placed','served') ORDER BY created_at ASC`
+      ).all(input.tableId) as { id: string }[];
+      let lastContributing: string | null = null;
+      for (const row of activeOrderRows) {
+        if (pushOrderItems(this.orders.getOrder(row.id))) lastContributing = row.id;
+      }
+      if (lastContributing) input = { ...input, orderId: lastContributing };
+    } else if (input.orderId) {
+      pushOrderItems(this.orders.getOrder(input.orderId));
     } else if (input.manualItems) {
       for (const mi of input.manualItems) {
         lines.push({
@@ -159,7 +153,13 @@ export class BillingService {
       }
     }
 
-    if (lines.length === 0) throw new ConflictException('Bill must have at least one item');
+    if (lines.length === 0) {
+      throw new ConflictException(
+        input.manualItems ? 'Bill must have at least one item' : 'There is nothing new to bill (everything is already on a bill)',
+      );
+    }
+
+    this.enforceCashierDiscountLimit(input, lines, s.cashierDiscountMaxBps);
 
     // Pricing (ONLY on server)
     const pricing = calculatePricing({
@@ -242,12 +242,91 @@ export class BillingService {
     return this.getBill(billId);
   }
 
+
+  // ─── Discount rules ───────────────────────────────────────────────────────
+
+  private validateDiscountShape(input: CreateBillInput): void {
+    const v = input.discountValue ?? 0;
+    if (input.discountType && input.discountType !== 'percent' && input.discountType !== 'flat') {
+      throw new BadRequestException("discountType must be 'percent' or 'flat'");
+    }
+    if (!Number.isFinite(v) || !Number.isInteger(v) || v < 0) {
+      throw new BadRequestException('Discount must be a whole number that is not negative');
+    }
+    if (input.discountType === 'percent' && v > 10000) {
+      throw new BadRequestException('A percent discount cannot be more than 100%');
+    }
+    if (v > 0 && !input.discountType) {
+      throw new BadRequestException('Say whether the discount is percent or flat');
+    }
+  }
+
+  /** Cashiers have a limit (percent of the bill). It applies to flat rupee discounts too. */
+  private enforceCashierDiscountLimit(
+    input: CreateBillInput,
+    lines: { unitPrice: number; quantity: number }[],
+    maxBps: number,
+  ): void {
+    const v = input.discountValue ?? 0;
+    if (input.createdByRole !== 'cashier' || !input.discountType || v <= 0 || maxBps <= 0) return;
+    const subtotal = lines.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0);
+    const effectiveBps = input.discountType === 'percent'
+      ? v
+      : subtotal > 0 ? Math.ceil((Math.min(v, subtotal) * 10000) / subtotal) : 0;
+    if (effectiveBps > maxBps) {
+      throw new ForbiddenException(
+        `Cashier discount limit is ${maxBps / 100}% of the bill. Ask the admin for a larger discount.`,
+      );
+    }
+  }
+
+  // ─── Which orders / items belong to a bill ────────────────────────────────
+
+  /** True if this order item is already on a bill that has not been voided. */
+  private isOnLiveBill(orderItemId: string): boolean {
+    return !!this.db.raw
+      .prepare(
+        `SELECT 1 FROM bill_items bi JOIN bills b ON b.id = bi.bill_id
+         WHERE bi.order_item_id=? AND b.status <> 'void' LIMIT 1`,
+      )
+      .get(orderItemId);
+  }
+
+  /** Every order whose items are on this bill (a table bill can cover several orders). */
+  orderIdsForBill(billId: string): string[] {
+    const rows = this.db.raw
+      .prepare<[string], { order_id: string }>(
+        `SELECT DISTINCT oi.order_id FROM bill_items bi JOIN order_items oi ON oi.id = bi.order_item_id WHERE bi.bill_id=?`,
+      )
+      .all(billId) as { order_id: string }[];
+    const ids = rows.map((r) => r.order_id);
+    const head = this.db.raw.prepare<[string], { order_id: string | null }>('SELECT order_id FROM bills WHERE id=?').get(billId) as { order_id: string | null } | undefined;
+    if (head?.order_id && !ids.includes(head.order_id)) ids.push(head.order_id);
+    return ids;
+  }
+
+  /** When a bill is fully paid (confirmed payments >= total) every order on it is closed. */
+  closeOrdersIfFullyPaid(billId: string): void {
+    const bill = this.getBill(billId);
+    if (bill.status === 'void') return;
+    const paid = bill.payments.filter((p) => p.status === 'confirmed').reduce((sum, p) => sum + p.amount, 0);
+    if (paid < bill.grandTotal) return;
+    for (const orderId of this.orderIdsForBill(billId)) {
+      try {
+        this.orders.completeOrder(orderId);
+      } catch (err) {
+        this.logger.warn(`Could not complete order ${orderId}: ${(err as Error).message}`);
+      }
+    }
+  }
+
   // ─── Void + reissue ───────────────────────────────────────────────────────
 
 
   addPayment(billId: string, method: string, amount: number, userId: string, upiRef?: string): Payment {
     const bill = this.getBill(billId);
     if (bill.status === 'void') throw new ConflictException('Cannot add payment to a voided bill');
+    if (!Number.isInteger(amount) || amount <= 0) throw new BadRequestException('Payment amount must be more than zero');
     const payId = crypto.randomUUID();
     const now = new Date().toISOString();
     const deviceId = 'server';
@@ -265,6 +344,7 @@ export class BillingService {
       ).run(crypto.randomUUID(), payId, 'created', userId, `method=${method} amount=${amount}`, now);
       this.events.emit('payment.created', { billId, payId, method, amount });
     });
+    if (status === 'confirmed') this.closeOrdersIfFullyPaid(billId);
     const row = this.db.raw.prepare<[string], PaymentRow>('SELECT * FROM payments WHERE id=?').get(payId) as PaymentRow;
     return this.mapPayment(row);
   }
@@ -284,6 +364,7 @@ export class BillingService {
       ).run(crypto.randomUUID(), paymentId, 'confirmed', userId, 'manual confirm', now);
       this.events.emit('payment.confirmed', { billId, paymentId, confirmedBy: userId });
     });
+    this.closeOrdersIfFullyPaid(billId);
     const row = this.db.raw.prepare<[string], PaymentRow>('SELECT * FROM payments WHERE id=?').get(paymentId) as PaymentRow;
     return this.mapPayment(row);
   }
@@ -353,7 +434,13 @@ export class BillingService {
     return this.mapBill(row);
   }
 
-  listBills(limit = 50, tableId?: string): Bill[] {
+  listBills(limit = 50, tableId?: string, since?: string): Bill[] {
+    if (since) {
+      return (
+        this.db.raw.prepare<[string, number], BillRow>('SELECT * FROM bills WHERE created_at >= ? ORDER BY created_at DESC LIMIT ?')
+          .all(since, Math.min(limit, 2000)) as BillRow[]
+      ).map(this.mapBill.bind(this));
+    }
     if (tableId) {
       return (
         this.db.raw.prepare<[string, number], BillRow>(
@@ -373,13 +460,14 @@ export class BillingService {
     const input: CreateBillInput = {
       orderId: original.orderId ?? undefined,
       tableId: original.tableId ?? undefined,
+      orderItemIds: original.items.map((i) => i.orderItemId).filter((x): x is string => !!x),
       customerName: original.customerName ?? undefined,
       customerMobile: original.customerMobile ?? undefined,
       discountType: original.discountType ?? undefined,
       discountValue: original.discountValue,
       discountNote: original.discountNote ?? undefined,
       createdByUserId: userId,
-      manualItems: original.orderId ? undefined : original.items.map((i) => ({
+      manualItems: original.items.some((i) => i.orderItemId) ? undefined : original.items.map((i) => ({
         itemName: i.itemName,
         variantName: i.variantName ?? undefined,
         quantity: i.quantity,

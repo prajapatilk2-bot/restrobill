@@ -89,7 +89,7 @@ export default function TablesPage() {
           <p className="text-sm text-gray-600">Creates T1, T2, … TN with capacity 4 each.</p>
           <div>
             <label className="text-sm font-medium text-gray-700">Number of tables</label>
-            <input type="number" min={1} max={100} className="mt-1 w-full border rounded-lg px-3 py-2 text-sm"
+            <input type="number" min={1} max={100} aria-label="Number of tables" className="mt-1 w-full border rounded-lg px-3 py-2 text-sm"
               value={bulkCount} onChange={(e) => setBulkCount(parseInt(e.target.value))} />
           </div>
           <Button className="w-full" onClick={() => bulkCreate.mutate()} loading={bulkCreate.isPending}>

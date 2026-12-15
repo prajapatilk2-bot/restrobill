@@ -62,6 +62,10 @@ export default function MenuPage() {
   const [csvText, setCsvText] = useState('');
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const [importing, setImporting] = useState(false);
+  const [newCategory, setNewCategory] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [formKey, setFormKey] = useState(0);
 
   const { data: categories = [] } = useQuery({ queryKey: ['categories'], queryFn: menuApi.listCategories });
   const { data: items = [], isLoading } = useQuery({
@@ -72,6 +76,26 @@ export default function MenuPage() {
   const archive = useMutation({
     mutationFn: (id: string) => menuApi.archiveItem(id),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['menu-items'] }); toast.success('Item archived'); },
+  });
+
+  const addCategory = useMutation({
+    mutationFn: () => menuApi.createCategory(newCategory.trim()),
+    onSuccess: () => {
+      toast.success('Category added');
+      setNewCategory('');
+      qc.invalidateQueries({ queryKey: ['categories'] });
+    },
+    onError: (e: Error) => toast.error(e.message || 'Could not add the category'),
+  });
+
+  const renameCategory = useMutation({
+    mutationFn: () => menuApi.renameCategory(renamingId!, renameValue.trim()),
+    onSuccess: () => {
+      toast.success('Category renamed');
+      setRenamingId(null);
+      qc.invalidateQueries({ queryKey: ['categories'] });
+    },
+    onError: (e: Error) => toast.error(e.message || 'Could not rename the category'),
   });
 
   const toggleAvailable = useMutation({
@@ -102,15 +126,22 @@ export default function MenuPage() {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: fd,
       });
-      const data = await res.json() as { imported: number; errors: string[] };
-      if (data.errors.length) {
-        setImportErrors(data.errors);
+      const data = await res.json() as { imported?: number; errors?: string[]; message?: string | string[] };
+      if (!res.ok) {
+        const msg = Array.isArray(data.message) ? data.message.join(', ') : data.message;
+        setImportErrors([msg || `Import failed (error ${res.status})`]);
+        return;
+      }
+      const imported = data.imported ?? 0;
+      const errors = data.errors ?? [];
+      if (errors.length) {
+        setImportErrors(errors);
       } else {
-        toast.success(`Imported ${data.imported} items`);
+        toast.success(`Imported ${imported} items`);
         setCsvPreview(null);
         setCsvText('');
       }
-      if (data.imported > 0) {
+      if (imported > 0) {
         qc.invalidateQueries({ queryKey: ['menu-items'] });
         qc.invalidateQueries({ queryKey: ['categories'] });
       }
@@ -150,7 +181,7 @@ export default function MenuPage() {
             onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFileSelect(f); }} />
           <Button variant="secondary" size="sm" onClick={downloadSample}>↓ Sample CSV</Button>
           <Button variant="secondary" size="sm" onClick={() => fileRef.current?.click()}>Import CSV</Button>
-          <Button size="sm" onClick={() => setCreating(true)}>+ Add Item</Button>
+          <Button size="sm" onClick={() => { setFormKey((k) => k + 1); setCreating(true); }}>+ Add Item</Button>
         </div>
       </div>
 
@@ -161,6 +192,61 @@ export default function MenuPage() {
 Starters,Paneer Tikka,180,1,2.5,2.5,Grilled cottage cheese</code>
         <p className="mt-1">is_veg: 1=Veg, 0=Non-Veg. cgst_rate/sgst_rate in % (e.g. 2.5). Click "↓ Sample CSV" to get a template.</p>
       </details>
+
+      {/* Categories: create and rename (also shows empty categories) */}
+      <div className="bg-white rounded-xl border p-4 space-y-3" data-testid="categories-card">
+        <h2 className="font-semibold text-gray-800">Categories</h2>
+        <div className="flex gap-2">
+          <input
+            className="flex-1 border rounded-lg px-3 py-2 text-sm"
+            placeholder="New category name, e.g. Starters"
+            aria-label="New category name"
+            value={newCategory}
+            onChange={(e) => setNewCategory(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && newCategory.trim()) addCategory.mutate(); }}
+          />
+          <Button size="sm" disabled={!newCategory.trim()} loading={addCategory.isPending} onClick={() => addCategory.mutate()}>
+            Add category
+          </Button>
+        </div>
+        {categories.length === 0 ? (
+          <p className="text-sm text-amber-700 bg-amber-50 rounded p-2">
+            No categories yet. Add one above (or import a CSV), then use “+ Add Item”.
+          </p>
+        ) : (
+          <ul className="flex flex-wrap gap-2">
+            {categories.map((c) => (
+              <li key={c.id} className="flex items-center gap-1 bg-gray-50 border rounded-full pl-3 pr-1 py-1 text-sm">
+                {renamingId === c.id ? (
+                  <>
+                    <input
+                      autoFocus
+                      className="border rounded px-2 py-0.5 text-sm w-36"
+                      aria-label={`New name for ${c.name}`}
+                      value={renameValue}
+                      onChange={(e) => setRenameValue(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' && renameValue.trim()) renameCategory.mutate(); if (e.key === 'Escape') setRenamingId(null); }}
+                    />
+                    <Button size="sm" disabled={!renameValue.trim()} loading={renameCategory.isPending} onClick={() => renameCategory.mutate()}>Save</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setRenamingId(null)}>Cancel</Button>
+                  </>
+                ) : (
+                  <>
+                    <span>{c.name}</span>
+                    <button
+                      className="text-xs text-brand-600 hover:underline px-2"
+                      aria-label={`Rename category ${c.name}`}
+                      onClick={() => { setRenamingId(c.id); setRenameValue(c.name); }}
+                    >
+                      Rename
+                    </button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       {grouped.map(({ cat, items: catItems }) =>
         catItems.length === 0 ? null : (
@@ -190,7 +276,7 @@ Starters,Paneer Tikka,180,1,2.5,2.5,Grilled cottage cheese</code>
                         {item.isAvailable ? 'Available' : 'Unavailable'}
                       </button>
                     )}
-                    <Button variant="ghost" size="sm" onClick={() => setEditingItem(item)}>Edit</Button>
+                    <Button variant="ghost" size="sm" onClick={() => { setFormKey((k) => k + 1); setEditingItem(item); }}>Edit</Button>
                     {!item.archivedAt && (
                       <Button variant="ghost" size="sm" onClick={() => archive.mutate(item.id)}>Archive</Button>
                     )}
@@ -202,7 +288,7 @@ Starters,Paneer Tikka,180,1,2.5,2.5,Grilled cottage cheese</code>
         ),
       )}
 
-      {items.length === 0 && <Empty message="No menu items yet. Import CSV or add manually." />}
+      {items.length === 0 && <Empty message="No menu items yet. Add a category, then “+ Add Item” — or Import CSV." />}
 
       {/* CSV Import Preview Modal */}
       <Modal
@@ -262,6 +348,7 @@ Starters,Paneer Tikka,180,1,2.5,2.5,Grilled cottage cheese</code>
       </Modal>
 
       <ItemFormModal
+        key={formKey}
         open={creating || !!editingItem}
         item={editingItem}
         categories={categories}
@@ -280,7 +367,7 @@ function ItemFormModal({ open, item, categories, onClose, onSaved }: {
   onSaved: () => void;
 }) {
   const [form, setForm] = useState({
-    categoryId: item?.categoryId ?? categories[0]?.id ?? '',
+    categoryId: item?.categoryId ?? '',
     name: item?.name ?? '',
     description: item?.description ?? '',
     basePriceRupees: item ? (item.basePrice / 100).toFixed(2) : '',
@@ -289,10 +376,15 @@ function ItemFormModal({ open, item, categories, onClose, onSaved }: {
     sgstRate: item?.sgstRate ?? 250,
   });
 
+  // The category dropdown shows the first category until the user picks one, so use the same value when saving.
+  const categoryId = form.categoryId || categories[0]?.id || '';
+  const priceOk = form.basePriceRupees !== '' && !isNaN(parseFloat(form.basePriceRupees)) && parseFloat(form.basePriceRupees) >= 0;
+  const canSave = !!categoryId && form.name.trim().length > 0 && priceOk;
+
   const save = useMutation({
     mutationFn: () => {
       const data = {
-        categoryId: form.categoryId, name: form.name,
+        categoryId, name: form.name.trim(),
         description: form.description || undefined,
         basePrice: Math.round(parseFloat(form.basePriceRupees) * 100),
         isVeg: form.isVeg, cgstRate: form.cgstRate, sgstRate: form.sgstRate,
@@ -310,19 +402,22 @@ function ItemFormModal({ open, item, categories, onClose, onSaved }: {
       <div className="space-y-3">
         <div>
           <label className="text-sm font-medium text-gray-700">Category</label>
-          <select className="mt-1 w-full border rounded-lg px-3 py-2 text-sm"
-            value={form.categoryId} onChange={(e) => setForm((f) => ({ ...f, categoryId: e.target.value }))}>
+          {categories.length === 0 && (
+            <p className="text-xs text-amber-700 bg-amber-50 rounded p-2 mt-1">Add a category first (on the Menu page), then add the item.</p>
+          )}
+          <select className="mt-1 w-full border rounded-lg px-3 py-2 text-sm" aria-label="Category"
+            value={categoryId} onChange={(e) => setForm((f) => ({ ...f, categoryId: e.target.value }))}>
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </div>
         <div>
           <label className="text-sm font-medium text-gray-700">Name</label>
-          <input className="mt-1 w-full border rounded-lg px-3 py-2 text-sm" value={form.name}
+          <input className="mt-1 w-full border rounded-lg px-3 py-2 text-sm" aria-label="Item name" value={form.name}
             onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
         </div>
         <div>
           <label className="text-sm font-medium text-gray-700">Price (₹)</label>
-          <input type="number" step="0.50" className="mt-1 w-full border rounded-lg px-3 py-2 text-sm"
+          <input type="number" step="0.50" min="0" className="mt-1 w-full border rounded-lg px-3 py-2 text-sm" aria-label="Item price in rupees"
             value={form.basePriceRupees} onChange={(e) => setForm((f) => ({ ...f, basePriceRupees: e.target.value }))} />
         </div>
         <div className="flex items-center gap-4">
@@ -331,7 +426,7 @@ function ItemFormModal({ open, item, categories, onClose, onSaved }: {
             Veg
           </label>
         </div>
-        <Button className="w-full" onClick={() => save.mutate()} loading={save.isPending}>
+        <Button className="w-full" onClick={() => save.mutate()} loading={save.isPending} disabled={!canSave}>
           {item ? 'Save Changes' : 'Add Item'}
         </Button>
       </div>

@@ -65,6 +65,7 @@ export default function SettingsPage() {
             value={form['printerType'] !== undefined ? String(form['printerType']) : (data?.printerType ?? 'network')}
             onChange={(e) => setForm((f) => ({ ...f, printerType: e.target.value }))}
             className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
+            aria-label="Printer Type"
           >
             <option value="network">Network (IP:9100)</option>
             <option value="usb">USB / Windows port</option>
