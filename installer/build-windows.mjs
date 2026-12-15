@@ -53,8 +53,9 @@ async function portableNode(destDir) {
   const got = crypto.createHash('sha256').update(fs.readFileSync(path.join(tmp, name))).digest('hex');
   if (!want || want !== got) throw new Error(`Node download checksum mismatch (wanted ${want}, got ${got})`);
   log('Node checksum OK');
-  // (PowerShell's Expand-Archive: the "tar" found first on a runner can be Git's GNU tar, which cannot open .zip files)
-  execFileSync('powershell.exe', ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${path.join(tmp, name)}' -DestinationPath '${tmp}' -Force`], { stdio: 'inherit' });
+  // Windows' own bsdtar opens .zip files. Called by full path because "tar" found first on a runner can be Git's GNU tar.
+  const winTar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+  execFileSync(winTar, ['-xf', path.join(tmp, name), '-C', tmp], { stdio: 'inherit' });
   fs.mkdirSync(destDir, { recursive: true });
   cp(path.join(tmp, `node-v${nodeVersion}-win-x64`, 'node.exe'), path.join(destDir, 'node.exe'));
   cp(path.join(tmp, `node-v${nodeVersion}-win-x64`, 'LICENSE'), path.join(destDir, 'LICENSE'));
