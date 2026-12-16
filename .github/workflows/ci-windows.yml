@@ -30,6 +30,7 @@ jobs:
         run: |
           $data = "${{ github.workspace }}\data"
           New-Item -ItemType Directory -Force -Path $data | Out-Null
+          New-Item -ItemType Directory -Force -Path "$data\updates" | Out-Null
           $envFile = "${{ github.workspace }}\.env"
           "DATA_DIR=$data"                              | Set-Content $envFile
           "PORT=3000"                                   | Add-Content $envFile
