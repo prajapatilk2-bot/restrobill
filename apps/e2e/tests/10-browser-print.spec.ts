@@ -13,7 +13,7 @@ test.beforeAll(async ({ browser }) => { await baselineBeforeAll(browser); });
 const tableCard = (page: Page, name: string) => page.locator('div.cursor-pointer').filter({ has: page.getByText(name, { exact: true }) });
 
 test('admin sets Kitchen = browser (80 mm) and Bill = browser (A4); the test page opens as a clean page', async ({ page, context }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await openPrinterSetup(page);
   await page.getByTestId('same-for-both').uncheck();
   await fillSlot(page, 'kitchen', { connection: 'browser', paper: '80', auto: false });
@@ -96,7 +96,7 @@ test('a bill for the A4 browser printer opens as a clean A4 page with the items 
 
 test('automatic browser printing: the open POS screen prints the bill by itself (no click) and the ticket is marked Printed', async ({ browser, page: adminPage }) => {
   // admin turns "print by itself" on for the bill printer
-  await login(adminPage, 'admin', 'Admin', '0000');
+  await login(adminPage, 'admin', 'Admin', '4821');
   await openPrinterSetup(adminPage);
   await adminPage.getByTestId('same-for-both').uncheck();
   await fillSlot(adminPage, 'bill', { connection: 'browser', paper: '80', auto: true });
@@ -116,6 +116,6 @@ test('automatic browser printing: the open POS screen prints the bill by itself 
 });
 
 test('back to one printer for both', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await resetPrintersToBaseline(page);
 });

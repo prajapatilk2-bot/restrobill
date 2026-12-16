@@ -1,5 +1,6 @@
 @echo off
 REM RestroBill Windows Setup Script
+REM *** FOR DEVELOPERS ONLY. Never give this to a client. Clients double-click RestroBill-Setup.exe (see docs/INSTALLER.md). ***
 REM Run as Administrator.
 REM Set RESTROBILL_CI_MODE=1 to skip the final pause (CI / automation).
 

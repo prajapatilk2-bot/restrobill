@@ -16,6 +16,7 @@ export class DatabaseService {
     fs.mkdirSync(dataDir, { recursive: true });
 
     const dbPath = path.join(dataDir, 'restrobill.db');
+    DatabaseService.applyPendingRestore(dbPath);
     this.db = new Database(dbPath);
 
     // WAL mode for concurrent reads + crash safety
@@ -26,7 +27,6 @@ export class DatabaseService {
     this.runMigrations();
     this._deviceId = this.getOrCreateDeviceId();
     this.integrityCheck();
-    this.scheduleBackup(dataDir, dbPath);
 
     this.logger.log(`Database ready at ${dbPath} (device: ${this._deviceId})`);
   }
@@ -97,33 +97,23 @@ export class DatabaseService {
     return ok;
   }
 
-  // ─── Backup ──────────────────────────────────────────────────────────────
+  // ─── Backup / restore (scheduling and the Admin buttons live in modules/system/backup.service.ts) ───
 
-  private scheduleBackup(dataDir: string, dbPath: string): void {
-    const backupDir = path.join(dataDir, 'backups');
-    fs.mkdirSync(backupDir, { recursive: true });
+  /** Copies the live database to `dest` (safe while the app is running). */
+  backupTo(dest: string): Promise<unknown> {
+    return this.db.backup(dest);
+  }
 
-    const doBackup = () => {
-      const ts = new Date().toISOString().replace(/[:.]/g, '-');
-      const dest = path.join(backupDir, `restrobill-${ts}.db`);
-      this.db.backup(dest).catch((err: Error) =>
-        this.logger.error(`Backup failed: ${err.message}`),
-      );
-      // Keep only last 24 backups
-      const files = fs.readdirSync(backupDir).sort();
-      if (files.length > 24) {
-        files.slice(0, files.length - 24).forEach((f) =>
-          fs.unlinkSync(path.join(backupDir, f)),
-        );
-      }
-    };
-
-    // Backup on startup
-    doBackup();
-    // Backup every hour
-    setInterval(doBackup, 60 * 60 * 1000);
-
-    this.logger.log(`Auto-backup enabled → ${backupDir}`);
+  /**
+   * A restore from Admin leaves `restrobill.db.restore-pending` next to the database and restarts the app.
+   * At the next start (before the database is opened) it replaces the live database.
+   */
+  private static applyPendingRestore(dbPath: string): void {
+    const pending = `${dbPath}.restore-pending`;
+    if (!fs.existsSync(pending)) return;
+    for (const ext of ['-wal', '-shm']) fs.rmSync(`${dbPath}${ext}`, { force: true });
+    fs.rmSync(dbPath, { force: true });
+    fs.renameSync(pending, dbPath);
   }
 
   // ─── Raw access (used by repositories) ──────────────────────────────────

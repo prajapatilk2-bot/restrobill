@@ -10,7 +10,7 @@ test.describe.configure({ mode: 'serial' });
 test.beforeAll(async ({ browser }) => { await baselineBeforeAll(browser); });
 
 test('admin adds a "Drinks" station for the Beverages category with its own printer', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await openPrinterSetup(page);
   await page.getByTestId('add-station').click();
   await page.getByTestId('station-0-name').fill('Drinks');
@@ -39,7 +39,7 @@ test('one order → two tickets: drinks on the Drinks printer, food on the Kitch
 });
 
 test('stations: a category cannot be given to two stations; removing the station sends everything back to the kitchen', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await openPrinterSetup(page);
   await page.getByTestId('add-station').click();
   await page.getByTestId('station-1-name').fill('Bar');

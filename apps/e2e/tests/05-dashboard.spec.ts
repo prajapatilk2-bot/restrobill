@@ -8,7 +8,7 @@ import { test, expect } from '@playwright/test';
 import { login, billTotal, rs } from '../support/helpers';
 
 test('item 10 – "Paid" counts only money received; unpaid bills are shown on their own; voided bills are ignored', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
 
   const paid = billTotal(26000, 2600) + billTotal(24000) + billTotal(12000, 1000); // 246 + 252 + 116 = ₹614.00

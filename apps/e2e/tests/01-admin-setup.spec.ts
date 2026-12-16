@@ -14,7 +14,7 @@ test.describe.configure({ mode: 'serial' });
 test.beforeAll(async () => { await printer.reset(); });
 
 test('admin logs in on an empty install and sees an empty dashboard', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await expect(page).toHaveURL(/\/admin\/dashboard/);
   await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
   await expect(page.getByTestId('stat-paid')).toContainText('₹0.00');
@@ -22,7 +22,7 @@ test('admin logs in on an empty install and sees an empty dashboard', async ({ p
 });
 
 test('admin sets the restaurant name and UPI id on the Settings screen', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await page.goto('/admin/settings');
   await page.getByLabel('Restaurant Name').fill('E2E Kitchen');
   await page.getByLabel('UPI ID (e.g. restaurant@upi)').fill('e2e@upi');
@@ -35,7 +35,7 @@ test('admin sets the restaurant name and UPI id on the Settings screen', async (
 });
 
 test('admin sets up the network printer: Find my printer, Test print, Save', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await page.goto('/admin/settings');
   await page.getByTestId('open-printer-setup').click();
   await expect(page.getByRole('heading', { name: 'Printer Setup' })).toBeVisible();
@@ -59,7 +59,7 @@ test('admin sets up the network printer: Find my printer, Test print, Save', asy
 });
 
 test('item 6 – Bulk Create makes the tables (was HTTP 500 "tables is not iterable")', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await page.goto('/admin/tables');
   await expect(page.getByRole('heading', { name: /Tables \(0\)/ })).toBeVisible();
   await page.getByRole('button', { name: 'Bulk Create' }).click();
@@ -71,7 +71,7 @@ test('item 6 – Bulk Create makes the tables (was HTTP 500 "tables is not itera
 });
 
 test('item 5 – on a fresh install "+ Add Item" explains that a category is needed, and categories can be created and renamed', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await page.goto('/admin/menu');
   const cats = page.getByTestId('categories-card');
   await expect(cats.getByText('No categories yet')).toBeVisible();
@@ -101,7 +101,7 @@ test('item 5 – on a fresh install "+ Add Item" explains that a category is nee
 });
 
 test('item 5 – "+ Add Item" now works and the new dish is on the menu', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await page.goto('/admin/menu');
   await page.getByRole('button', { name: '+ Add Item' }).click();
   await page.getByLabel('Item name').fill('Masala Dosa');
@@ -113,7 +113,7 @@ test('item 5 – "+ Add Item" now works and the new dish is on the menu', async 
 });
 
 test('item 4 – CSV import works with the app\'s own sample file (was HTTP 400)', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await page.goto('/admin/menu');
 
   // 1. download the sample file from the screen
@@ -142,7 +142,7 @@ test('item 4 – CSV import works with the app\'s own sample file (was HTTP 400)
 });
 
 test('a bad CSV is explained on screen instead of failing silently', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await page.goto('/admin/menu');
   const bad = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-csv-')), 'bad.csv');
   fs.writeFileSync(bad, 'category,name,price_rupees\nStarters,,abc\n');
@@ -153,7 +153,7 @@ test('a bad CSV is explained on screen instead of failing silently', async ({ pa
 });
 
 test('admin creates a waiter and a cashier on the Staff screen', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await page.goto('/admin/users');
   for (const s of [{ name: 'Ravi', role: 'waiter', pin: '1111' }, { name: 'Meena', role: 'cashier', pin: '2222' }]) {
     await page.getByRole('button', { name: '+ Add Staff' }).click();

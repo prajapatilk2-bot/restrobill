@@ -12,7 +12,7 @@ import { login, openPrinterSetup, fillSlot, savePrinters, resetPrintersToBaselin
 test.describe.configure({ mode: 'serial' });
 
 test.beforeEach(async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await openPrinterSetup(page);
 });
 

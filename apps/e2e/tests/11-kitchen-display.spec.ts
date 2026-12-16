@@ -10,7 +10,7 @@ test.describe.configure({ mode: 'serial' });
 test.beforeAll(async ({ browser }) => { await baselineBeforeAll(browser); });
 
 test('admin sets the kitchen to "No printer — show on the Kitchen screen only"', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await openPrinterSetup(page);
   // with one shared printer "screen only" is not offered (the bill still needs a printer)
   await expect(page.getByTestId('kitchen-connection').locator('option[value="screen"]')).toHaveCount(0);
@@ -79,6 +79,6 @@ test('a cancelled item shows as a red "do NOT make" card on the Kitchen screen',
 });
 
 test('back to one printer for both', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await resetPrintersToBaseline(page);
 });

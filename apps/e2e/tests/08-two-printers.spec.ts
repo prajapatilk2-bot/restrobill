@@ -7,7 +7,7 @@ import { login, newSession, waiterOrder, printer, printerB, openPrinterSetup, fi
 test.describe.configure({ mode: 'serial' });
 
 test('admin: "Use the same printer for both" off → separate Kitchen and Bill printers, tested and saved', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await openPrinterSetup(page);
   await expect(page.getByTestId('bill-card')).toHaveCount(0);
   await page.getByTestId('same-for-both').uncheck();
@@ -65,6 +65,6 @@ test('the customer bill prints on the BILL printer only, in 58 mm width', async 
 });
 
 test('back to one printer for both', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await resetPrintersToBaseline(page);
 });

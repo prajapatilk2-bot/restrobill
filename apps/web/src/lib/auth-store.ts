@@ -6,7 +6,8 @@ interface AuthState {
   token: string | null;
   user: User | null;
   isLoading: boolean;
-  login: (userId: string, pin: string) => Promise<void>;
+  /** returns true when the person must now choose a new PIN */
+  login: (userId: string, pin: string) => Promise<boolean>;
   logout: () => void;
   refresh: () => Promise<void>;
 }
@@ -17,9 +18,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isLoading: true,
 
   login: async (userId, pin) => {
-    const { token, user } = await auth.login(userId, pin);
+    const { token, user, requirePinChange } = await auth.login(userId, pin);
     localStorage.setItem('token', token);
     set({ token, user });
+    return !!requirePinChange;
   },
 
   logout: () => {

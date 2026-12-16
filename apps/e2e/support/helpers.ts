@@ -152,7 +152,7 @@ export async function resetPrintersToBaseline(page: Page): Promise<void> {
 export async function baselineBeforeAll(browser: Browser): Promise<void> {
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
-  await login(page, 'admin', 'Admin', '0000');
+  await login(page, 'admin', 'Admin', '4821');
   await resetPrintersToBaseline(page);
   await printer.reset();
   await printerB.reset();

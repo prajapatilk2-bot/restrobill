@@ -1,0 +1,90 @@
+name: CI (Windows installer)
+
+# Builds RestroBill-Setup.exe on a clean Windows machine and tests it for real:
+# silent install, service, firewall, shortcuts, upgrade keeps data, signed update, rollback, uninstall.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+jobs:
+  windows-installer:
+    name: Build and test RestroBill-Setup.exe (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 80
+
+    env:
+      PNPM_NO_RELEASE_AGE_POLICY: "true"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install pnpm
+        run: npm install -g pnpm@10.28.0
+
+      - name: Install NSSM and Inno Setup
+        shell: pwsh
+        run: |
+          choco install nssm innosetup -y --no-progress
+          $nssm = Get-ChildItem 'C:\ProgramData\chocolatey\lib\nssm' -Recurse -Filter nssm.exe | Where-Object { $_.FullName -match 'win64' } | Select-Object -First 1
+          if (-not $nssm) { $nssm = Get-ChildItem 'C:\ProgramData\chocolatey\lib\nssm' -Recurse -Filter nssm.exe | Select-Object -First 1 }
+          if (-not $nssm) { throw 'nssm.exe not found' }
+          "NSSM_EXE=$($nssm.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "NSSM: $($nssm.FullName)"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the app and run the installer unit tests
+        run: |
+          pnpm --filter @restrobill/shared build
+          pnpm --filter @restrobill/server build
+          pnpm --filter @restrobill/server test
+
+      - name: Make a throw-away update key (CI only)
+        shell: pwsh
+        run: node apps/server/dist/installer/cli.js make-keys --out "$env:RUNNER_TEMP\keys"
+
+      - name: Build installer 1.0.0
+        shell: pwsh
+        run: node installer/build-windows.mjs --version 1.0.0 --out dist-installer\v1 --signing-key "$env:RUNNER_TEMP\keys\update-signing-PRIVATE.pem" --nssm "$env:NSSM_EXE"
+
+      - name: Build installer 1.0.1 (same program, newer number)
+        shell: pwsh
+        run: |
+          Copy-Item -Recurse dist-installer\v1\stage dist-installer\v2\stage
+          node installer/build-windows.mjs --version 1.0.1 --out dist-installer\v2 --reuse-stage --signing-key "$env:RUNNER_TEMP\keys\update-signing-PRIVATE.pem" --nssm "$env:NSSM_EXE"
+
+      - name: Make the test updates (good, broken, tampered)
+        shell: pwsh
+        run: node installer/ci/make-test-updates.mjs --stage dist-installer\v1\stage --key "$env:RUNNER_TEMP\keys\update-signing-PRIVATE.pem" --out dist-installer\updates
+
+      - name: Install, upgrade, update, roll back, uninstall (the real test)
+        shell: pwsh
+        run: ./installer/ci/test-installer.ps1 -SetupV1 "$PWD\dist-installer\v1\RestroBill-Setup.exe" -SetupV2 "$PWD\dist-installer\v2\RestroBill-Setup.exe" -UpdatesDir "$PWD\dist-installer\updates" -Report "$PWD\installer-test-report.txt"
+
+      - name: Collect the logs
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force ci-logs | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\setup-*.log" ci-logs -ErrorAction SilentlyContinue
+          Copy-Item 'C:\ProgramData\RestroBill\logs' ci-logs\service-logs -Recurse -ErrorAction SilentlyContinue
+          Copy-Item 'C:\ProgramData\RestroBill\updates\updater.log' ci-logs -ErrorAction SilentlyContinue
+          Copy-Item 'C:\ProgramData\RestroBill\install-result.json' ci-logs -ErrorAction SilentlyContinue
+          Copy-Item installer-test-report.txt ci-logs -ErrorAction SilentlyContinue
+
+      - name: Keep the logs and the installer
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-test
+          path: |
+            ci-logs
+            dist-installer/v2/RestroBill-Setup.exe
+          if-no-files-found: ignore

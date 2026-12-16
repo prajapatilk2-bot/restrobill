@@ -1,0 +1,79 @@
+name: Release (Windows installer)
+
+# Push a tag like v1.2.0 (or run this by hand). It builds RestroBill-Setup.exe on windows-latest and attaches to a GitHub Release:
+#   RestroBill-Setup.exe        – what the client double-clicks
+#   restrobill-update-1.2.0.tgz – the package "Update now" downloads
+#   manifest.json + manifest.json.sig – the signed update information
+#
+# Secrets (the owner types them into GitHub; nobody pastes them into chat):
+#   UPDATE_SIGNING_KEY       (required)  private key made by:  node apps/server/dist/installer/cli.js make-keys --out keys
+#   CODE_SIGN_PFX_BASE64     (optional)  code-signing certificate (.pfx) as base64  → removes the SmartScreen warning
+#   CODE_SIGN_PASSWORD       (optional)  password of that certificate
+# Variable:
+#   UPDATE_MANIFEST_URL      (optional)  where installed apps look for updates, e.g. https://downloads.example.com/restrobill/manifest.json
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version number, e.g. 1.2.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      PNPM_NO_RELEASE_AGE_POLICY: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install pnpm
+        run: npm install -g pnpm@10.28.0
+      - name: Install NSSM and Inno Setup
+        shell: pwsh
+        run: |
+          choco install nssm innosetup -y --no-progress
+          $nssm = Get-ChildItem 'C:\ProgramData\chocolatey\lib\nssm' -Recurse -Filter nssm.exe | Where-Object { $_.FullName -match 'win64' } | Select-Object -First 1
+          if (-not $nssm) { $nssm = Get-ChildItem 'C:\ProgramData\chocolatey\lib\nssm' -Recurse -Filter nssm.exe | Select-Object -First 1 }
+          "NSSM_EXE=$($nssm.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          pnpm --filter @restrobill/shared build
+          pnpm --filter @restrobill/server build
+          pnpm --filter @restrobill/server test
+      - name: Version
+        shell: pwsh
+        run: |
+          $v = "${{ github.event.inputs.version }}"
+          if (-not $v) { $v = "${{ github.ref_name }}".TrimStart('v') }
+          "RB_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build (signed update key; code-signed if the certificate secret exists)
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          CODE_SIGN_PFX_BASE64: ${{ secrets.CODE_SIGN_PFX_BASE64 }}
+          CODE_SIGN_PASSWORD: ${{ secrets.CODE_SIGN_PASSWORD }}
+          UPDATE_URL: ${{ vars.UPDATE_MANIFEST_URL }}
+        run: |
+          if (-not $env:UPDATE_SIGNING_KEY) { throw 'The secret UPDATE_SIGNING_KEY is not set. See docs/INSTALLER.md.' }
+          $key = Join-Path $env:RUNNER_TEMP 'update-signing.pem'
+          Set-Content -Path $key -Value $env:UPDATE_SIGNING_KEY -NoNewline
+          $args = @('installer/build-windows.mjs', '--version', $env:RB_VERSION, '--out', 'dist-installer\release', '--signing-key', $key, '--nssm', $env:NSSM_EXE)
+          if ($env:UPDATE_URL) { $args += @('--update-url', $env:UPDATE_URL) }
+          if ($env:CODE_SIGN_PFX_BASE64) { $args += '--sign' }
+          node @args
+      - name: Create the GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $r = 'dist-installer\release'
+          gh release create "v$env:RB_VERSION" --title "RestroBill $env:RB_VERSION" --generate-notes `
+            "$r\RestroBill-Setup.exe" "$r\update\restrobill-update-$env:RB_VERSION.tgz" "$r\update\manifest.json" "$r\update\manifest.json.sig"

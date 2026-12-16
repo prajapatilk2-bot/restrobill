@@ -32,7 +32,8 @@ async function request<T>(
     signal,
   });
 
-  if (res.status === 401) {
+  // 401 = the saved login expired → log in again. (A wrong PIN on the login screen is also a 401: just show the message.)
+  if (res.status === 401 && !path.startsWith('/auth/login')) {
     localStorage.removeItem('token');
     window.location.reload();
   }
@@ -63,6 +64,7 @@ export const auth = {
   listUsers: () => get<User[]>('/auth/users'),
   createUser: (name: string, role: User['role'], pin: string) =>
     post<User>('/auth/users', { name, role, pin }),
+  changeMyPin: (newPin: string) => patch<{ ok: boolean }>('/auth/me/pin', { newPin }),
   updatePin: (id: string, newPin: string) =>
     patch<void>(`/auth/users/${id}/pin`, { newPin }),
   deactivateUser: (id: string) => del(`/auth/users/${id}`),
@@ -270,6 +272,31 @@ export const cloudSync = {
   retryDeadLetters: () => post<{ requeued: number }>('/sync/dead-letters/retry', {}),
   setBackupPassword: (password: string) => put<CloudBackupStatus>('/sync/backup/password', { password }),
   backupNow: () => post<CloudBackupStatus>('/sync/backup/now', {}),
+};
+
+// ─── First-run wizard, backups and updates ────────────────────────────────────
+
+export interface SetupInfo {
+  version: string; installed: boolean; needsSetup: boolean; restaurantName: string; port: number;
+  addresses: string[]; urls: { admin: string; pos: string; waiter: string; kitchen: string }; waiterQr: string;
+}
+export const setupApi = { info: () => get<SetupInfo>('/setup/info') };
+
+export interface BackupInfo { name: string; bytes: number; createdAt: string; kind: 'auto' | 'manual' | 'safety' }
+export interface UpdateStatus {
+  currentVersion: string; installed: boolean; manifestUrl: string | null; lastCheckAt: string | null; lastCheckError: string | null;
+  available: { version: string; notes: string; publishedAt: string } | null; state: string;
+  lastResult: { ok: boolean; rolledBack: boolean; from: string; to: string; reason?: string; finishedAt: string } | null;
+}
+export const system = {
+  info: () => get<{ version: string; installed: boolean; dataDir: string; uptimeSeconds: number }>('/system/info'),
+  backups: () => get<BackupInfo[]>('/system/backups'),
+  backupNow: () => post<BackupInfo>('/system/backups', {}),
+  restore: (name: string) => post<{ restarting: boolean; safetyBackup: string }>('/system/backups/restore', { name }),
+  update: () => get<UpdateStatus>('/system/update'),
+  checkUpdate: () => post<UpdateStatus>('/system/update/check', {}),
+  applyUpdate: () => post<{ started: boolean }>('/system/update/apply', {}),
+  setUpdateUrl: (manifestUrl: string) => put<UpdateStatus>('/system/update/settings', { manifestUrl }),
 };
 
 // ─── Formatting helpers (paise → display) ─────────────────────────────────────
