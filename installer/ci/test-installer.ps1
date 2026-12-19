@@ -1,4 +1,4 @@
-<#
+﻿<#
  CI test of the real Windows installer on a clean windows-latest runner. Every step prints PASSED or stops with FAILED.
  Covers: silent install, busy port, service + auto start + firewall + shortcuts, HTTP 200 on /admin, first-run wizard page,
  secret created, Doctor report, upgrade keeps data and secret, signed update, tampered update refused,
@@ -158,6 +158,7 @@ try {
   Pass 'Update now installed version 1.0.2 by itself'
   $tok = Login '4821'
   Assert (((Api GET '/api/menu/categories' $null $tok) | Where-Object { $_.name -eq 'Keep Me' })) 'data is intact after the update'
+  Wait-Until { (Test-Path "$data\updates\update-result.json") -and ((Get-Content "$data\updates\update-result.json" -Raw | ConvertFrom-Json).to -eq '1.0.2') } 60 'update result file for 1.0.2'
   $res = Get-Content "$data\updates\update-result.json" -Raw | ConvertFrom-Json
   Assert ($res.ok -eq $true) 'update result file says ok'
   Assert ((Get-ChildItem "$data\backups" -Directory -Filter 'pre-update-*').Count -ge 1) 'the data was backed up before the update'
