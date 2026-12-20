@@ -36,3 +36,7 @@ Thumbs.db
 *.njsproj
 *.sln
 dist-installer/
+
+# Update signing key (secret) - made by scripts/make-update-keys.mjs. Never commit.
+*PRIVATE.pem
+RestroBill-update-key/
