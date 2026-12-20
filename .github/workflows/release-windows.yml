@@ -9,8 +9,15 @@ name: Release (Windows installer)
 #   UPDATE_SIGNING_KEY       (required)  private key made by:  node apps/server/dist/installer/cli.js make-keys --out keys
 #   CODE_SIGN_PFX_BASE64     (optional)  code-signing certificate (.pfx) as base64  → removes the SmartScreen warning
 #   CODE_SIGN_PASSWORD       (optional)  password of that certificate
-# Variable:
-#   UPDATE_MANIFEST_URL      (optional)  where installed apps look for updates, e.g. https://downloads.example.com/restrobill/manifest.json
+# Variables:
+#   DOWNLOADS_REPO           (recommended) a second, PUBLIC, empty repository such as  owner/restrobill-downloads.
+#                            Finished files are published THERE, so the source repository can stay private while clients
+#                            still download the installer and "Update now" still works without logging in to anything.
+#   UPDATE_MANIFEST_URL      (optional)  only if you host the files somewhere else; otherwise it is worked out from DOWNLOADS_REPO.
+# Secret used with DOWNLOADS_REPO:
+#   DOWNLOADS_REPO_TOKEN     a fine-grained GitHub token limited to that ONE repository, permission "Contents: Read and write".
+# Why publishing publicly is safe: the installer holds no secret (only the PUBLIC half of the update key), and every update is
+# signed, with the package checksum inside the signed file - a copy of the files cannot be changed without being refused.
 on:
   push:
     tags: ["v*"]
@@ -61,7 +68,12 @@ jobs:
           CODE_SIGN_PFX_BASE64: ${{ secrets.CODE_SIGN_PFX_BASE64 }}
           CODE_SIGN_PASSWORD: ${{ secrets.CODE_SIGN_PASSWORD }}
           UPDATE_URL: ${{ vars.UPDATE_MANIFEST_URL }}
+          DOWNLOADS_REPO: ${{ vars.DOWNLOADS_REPO }}
         run: |
+          # Installed copies look for updates here. Worked out from the public downloads repository unless set by hand.
+          if (-not $env:UPDATE_URL -and $env:DOWNLOADS_REPO) {
+            $env:UPDATE_URL = "https://github.com/$($env:DOWNLOADS_REPO)/releases/latest/download/manifest.json"
+          }
           if (-not $env:UPDATE_SIGNING_KEY) { throw 'The secret UPDATE_SIGNING_KEY is not set. See docs/INSTALLER.md.' }
           $key = Join-Path $env:RUNNER_TEMP 'update-signing.pem'
           Set-Content -Path $key -Value $env:UPDATE_SIGNING_KEY -NoNewline
@@ -69,11 +81,34 @@ jobs:
           if ($env:UPDATE_URL) { $args += @('--update-url', $env:UPDATE_URL) }
           if ($env:CODE_SIGN_PFX_BASE64) { $args += '--sign' }
           node @args
-      - name: Create the GitHub Release
+      - name: Keep a copy in this run (you can download it here while logged in)
+        uses: actions/upload-artifact@v4
+        with:
+          name: RestroBill-release-${{ env.RB_VERSION }}
+          path: |
+            dist-installer/release/RestroBill-Setup.exe
+            dist-installer/release/update/*
+      - name: Publish the release (to the public downloads repository if DOWNLOADS_REPO is set)
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          OWN_TOKEN: ${{ github.token }}
+          DOWNLOADS_REPO: ${{ vars.DOWNLOADS_REPO }}
+          DOWNLOADS_REPO_TOKEN: ${{ secrets.DOWNLOADS_REPO_TOKEN }}
         run: |
           $r = 'dist-installer\release'
-          gh release create "v$env:RB_VERSION" --title "RestroBill $env:RB_VERSION" --generate-notes `
-            "$r\RestroBill-Setup.exe" "$r\update\restrobill-update-$env:RB_VERSION.tgz" "$r\update\manifest.json" "$r\update\manifest.json.sig"
+          $files = @("$r\RestroBill-Setup.exe", "$r\update\restrobill-update-$env:RB_VERSION.tgz", "$r\update\manifest.json", "$r\update\manifest.json.sig")
+          if ($env:DOWNLOADS_REPO) {
+            if (-not $env:DOWNLOADS_REPO_TOKEN) { throw 'DOWNLOADS_REPO is set but the secret DOWNLOADS_REPO_TOKEN is not. See docs/OWNER_STEPS.md.' }
+            $env:GH_TOKEN = $env:DOWNLOADS_REPO_TOKEN
+            # Clients have no GitHub login. If this repository is private they could download nothing, so stop here.
+            $isPrivate = gh api "repos/$($env:DOWNLOADS_REPO)" --jq .private
+            if ($LASTEXITCODE -ne 0) { throw "Cannot read $($env:DOWNLOADS_REPO) with DOWNLOADS_REPO_TOKEN. Check the name and the token." }
+            if ($isPrivate -ne 'false') { throw "$($env:DOWNLOADS_REPO) is PRIVATE. It must be PUBLIC (and contain no source code) so client PCs can download without logging in." }
+            gh release create "v$env:RB_VERSION" --repo $env:DOWNLOADS_REPO --title "RestroBill $env:RB_VERSION" --notes "RestroBill $env:RB_VERSION" @files
+            if ($LASTEXITCODE -ne 0) { throw 'Publishing the release failed.' }
+            Write-Host "Installer for clients: https://github.com/$($env:DOWNLOADS_REPO)/releases/latest/download/RestroBill-Setup.exe"
+          } else {
+            # No downloads repository: publish in this repository. Only usable by clients if THIS repository is public.
+            $env:GH_TOKEN = $env:OWN_TOKEN
+            gh release create "v$env:RB_VERSION" --title "RestroBill $env:RB_VERSION" --generate-notes @files
+          }
