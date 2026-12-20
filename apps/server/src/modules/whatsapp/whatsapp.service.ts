@@ -63,6 +63,14 @@ export class WhatsappService implements OnModuleInit {
 
   get isConnected(): boolean { return this.provider?.isConnected ?? false; }
 
+  /** For the agent: send one message the cloud made, now, from this PC's WhatsApp. Throws if WhatsApp is not connected. */
+  async sendDirect(mobile: string, text: string): Promise<void> {
+    if (!this.provider || !this.provider.isConnected) {
+      throw new Error('WhatsApp is not connected on this PC. Scan the QR code in Admin, WhatsApp.');
+    }
+    await this.provider.sendText(mobile, text);
+  }
+
   async getQrDataUrl(): Promise<string | null> {
     return this.provider?.getQrDataUrl() ?? null;
   }
@@ -86,10 +94,11 @@ export class WhatsappService implements OnModuleInit {
     const id = crypto.randomUUID();
     this.db.raw
       .prepare(
-        `INSERT INTO whatsapp_queue(id,bill_id,mobile,type,status,attempts,created_at,device_id)
-         VALUES(?,?,?,?,'queued',0,?,?)`,
+        `INSERT INTO whatsapp_queue(id,bill_id,mobile,type,status,attempts,created_at,device_id,agent_state)
+         VALUES(?,?,?,?,'queued',0,?,?,?)`,
       )
-      .run(id, billId, mobile, type, new Date().toISOString(), this.db.deviceId);
+      // On the cloud the message waits for the agent on the shop PC, which holds the WhatsApp session.
+      .run(id, billId, mobile, type, new Date().toISOString(), this.db.deviceId, isCloud() ? 'waiting' : '');
 
     setImmediate(() => this.processQueue());
   }
@@ -142,6 +151,11 @@ export class WhatsappService implements OnModuleInit {
         .run(msg, row.id);
       this.logger.warn(`WhatsApp send failed: ${msg}`);
     }
+  }
+
+  /** The words of the message. The cloud builds it, the shop PC's agent sends it. */
+  buildText(billId: string, type: 'bill' | 'receipt'): string {
+    return this.buildMessageText(billId, type);
   }
 
   private buildMessageText(billId: string, type: 'bill' | 'receipt'): string {

@@ -20,7 +20,7 @@ interface Nested {
   /** Column in the child table pointing back at the parent. */
   fk: string;
 }
-interface EntitySpec {
+export interface EntitySpec {
   table: string;
   idColumn: string;
   nested?: Nested[];
@@ -83,7 +83,20 @@ export function resetColumnCache(): void {
   columnCache.clear();
 }
 
-function writeRow(db: Db, table: string, row: Doc): void {
+function pkOf(db: Db, table: string): string[] {
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string; pk: number }[];
+  return rows.filter((r) => r.pk > 0).sort((a, b) => a.pk - b.pk).map((r) => r.name);
+}
+
+/**
+ * How a document row is written.
+ *   replace - the whole row is thrown away and rewritten (used when the table was just emptied: the cloud's rebuild)
+ *   upsert  - only the columns the document carries are changed; every other column keeps what this PC has
+ *             (used by the standby PC, whose rows hold things the cloud document does not, like pin_changed_at)
+ */
+export type WriteMode = 'replace' | 'upsert';
+
+function writeRow(db: Db, table: string, row: Doc, mode: WriteMode = 'replace'): void {
   const cols = columnsOf(db, table);
   const keys = Object.keys(row).filter((k) => cols.has(k) && !Array.isArray(row[k]));
   if (keys.length === 0) return;
@@ -94,8 +107,16 @@ function writeRow(db: Db, table: string, row: Doc): void {
     if (typeof v === 'object') return JSON.stringify(v);
     return v as string | number;
   });
+  const marks = keys.map(() => '?').join(',');
+  if (mode === 'replace') {
+    db.prepare(`INSERT OR REPLACE INTO ${table} (${keys.join(',')}) VALUES (${marks})`).run(...values);
+    return;
+  }
+  const pk = pkOf(db, table);
+  const sets = keys.filter((k) => !pk.includes(k)).map((k) => `${k}=excluded.${k}`);
   db.prepare(
-    `INSERT OR REPLACE INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`,
+    `INSERT INTO ${table} (${keys.join(',')}) VALUES (${marks}) ON CONFLICT(${pk.join(',')}) ` +
+      (sets.length ? `DO UPDATE SET ${sets.join(', ')}` : 'DO NOTHING'),
   ).run(...values);
 }
 
@@ -108,16 +129,16 @@ function childRows(doc: Doc, key: string): Doc[] {
  * Writes the document for one entity. Child rows are replaced wholesale so a
  * removed item cannot survive the rebuild.
  */
-export function applyDoc(db: Db, type: SyncEntityType, id: string, doc: Doc): void {
-  const spec = ENTITY_SPECS[type];
+export function applyDoc(db: Db, type: string, id: string, doc: Doc, specs: Record<string, EntitySpec> = ENTITY_SPECS, mode: WriteMode = 'replace'): void {
+  const spec = specs[type];
   if (!spec) throw new Error(`No table is known for entity "${type}".`);
 
-  writeRow(db, spec.table, doc);
+  writeRow(db, spec.table, doc, mode);
 
   for (const n of spec.nested ?? []) {
     db.prepare(`DELETE FROM ${n.table} WHERE ${n.fk} = ?`).run(id);
     for (const child of childRows(doc, n.key)) {
-      writeRow(db, n.table, { ...child, [n.fk]: child[n.fk] ?? id });
+      writeRow(db, n.table, { ...child, [n.fk]: child[n.fk] ?? id }, mode);
     }
   }
 
@@ -127,15 +148,15 @@ export function applyDoc(db: Db, type: SyncEntityType, id: string, doc: Doc): vo
       if (!childId) continue;
       db.prepare(`DELETE FROM ${g.table} WHERE ${g.fk} = ?`).run(childId);
       for (const row of childRows(child, g.key)) {
-        writeRow(db, g.table, { ...row, [g.fk]: row[g.fk] ?? childId });
+        writeRow(db, g.table, { ...row, [g.fk]: row[g.fk] ?? childId }, mode);
       }
     }
   }
 }
 
 /** Removes an entity and its children (a tombstone from the safe store). */
-export function deleteDoc(db: Db, type: SyncEntityType, id: string): void {
-  const spec = ENTITY_SPECS[type];
+export function deleteDoc(db: Db, type: string, id: string, specs: Record<string, EntitySpec> = ENTITY_SPECS): void {
+  const spec = specs[type];
   if (!spec) return;
   for (const g of spec.grandchildren ?? []) {
     const parent = spec.nested?.find((n) => n.key === g.parentKey);

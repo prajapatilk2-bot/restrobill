@@ -8,6 +8,7 @@ import { DatabaseService } from '../../database/database.service';
 import { EventsService } from '../events/events.service';
 import { SettingsService } from '../settings/settings.service';
 import { PrinterSetupService } from './printer-setup.service';
+import { isCloud } from '../../cloud/role';
 import { buildLines, type PrintDoc, type ShopInfo } from './ticket';
 import { linesToEscPos } from './escpos';
 import { linesToRaster } from './raster';
@@ -21,6 +22,7 @@ interface PrintJobRow {
   payload: string; attempts: number; last_error: string | null;
   created_at: string; completed_at: string | null; device_id: string;
   slot: string | null; label: string | null; browser: number; claimed_at: string | null;
+  agent_state: string; leased_by: string | null; lease_until: string | null;
 }
 
 interface JobPayload {
@@ -76,25 +78,28 @@ export class PrintingService {
     const now = new Date().toISOString();
     const browser = r.slot.connection === 'browser' ? 1 : 0;
     const payload: JobPayload = { doc, auto: browser === 1 && r.slot.autoBrowserPrint, paper: r.slot.paper };
+    // On the cloud there is no printer to reach. A ticket for a real printer is handed to the agent on the shop PC
+    // (which prints it with ITS Printer Setup). Browser and Kitchen-screen tickets work from the screen as before.
+    const agentState = isCloud() && browser === 0 && r.slot.connection !== 'screen' ? 'waiting' : '';
 
     this.db.raw
       .prepare(
-        `INSERT INTO print_jobs(id,type,reference_id,status,payload,attempts,created_at,device_id,slot,label,browser)
-         VALUES(?,?,?,'queued',?,0,?,?,?,?,?)`,
+        `INSERT INTO print_jobs(id,type,reference_id,status,payload,attempts,created_at,device_id,slot,label,browser,agent_state)
+         VALUES(?,?,?,'queued',?,0,?,?,?,?,?,?)`,
       )
-      .run(id, type, referenceId, JSON.stringify(payload), now, this.db.deviceId, r.key, r.label, browser);
+      .run(id, type, referenceId, JSON.stringify(payload), now, this.db.deviceId, r.key, r.label, browser, agentState);
 
     this.events.emit('print_job.queued', {
       printJobId: id, type, referenceId, slot: r.key, browser: browser === 1, autoPrint: !!payload.auto,
     });
 
-    setImmediate(() => void this.attempt(id));
+    if (agentState === '') setImmediate(() => void this.attempt(id));
     return this.getJob(id);
   }
 
   async processQueue(): Promise<void> {
     const jobs = this.db.raw
-      .prepare(`SELECT id FROM print_jobs WHERE status IN ('queued','failed') AND browser=0 ORDER BY created_at LIMIT 30`)
+      .prepare(`SELECT id FROM print_jobs WHERE status IN ('queued','failed') AND browser=0 AND agent_state='' ORDER BY created_at LIMIT 30`)
       .all() as { id: string }[];
     for (const j of jobs) await this.attempt(j.id);
   }
@@ -107,6 +112,7 @@ export class PrintingService {
     try {
       const job = this.db.raw.prepare('SELECT * FROM print_jobs WHERE id=?').get(jobId) as PrintJobRow | undefined;
       if (!job || job.status === 'done' || job.browser === 1) return;
+      if (job.agent_state !== '') return; // the agent on the shop PC owns this ticket: never printed from here
 
       const r = this.setup.resolve(job.slot ?? 'kitchen'); // looked up NOW, so a changed printer is used for retries
       if (r.slot.connection === 'browser') {
@@ -163,6 +169,29 @@ export class PrintingService {
     return linesToEscPos(buildLines(doc, chars, slot.rupeeAsRs), { width: chars, codePage: slot.codePage });
   }
 
+  // ─── For the print agent: a ticket that the cloud made ────────────────────
+
+  /**
+   * Gets a cloud ticket ready for THIS PC's printer. Nothing is sent yet; if this throws, nothing was printed.
+   * The printer is looked up in THIS PC's Printer Setup (the cloud cannot see the shop's printers).
+   */
+  prepareForAgent(slotKey: string | null, doc: unknown): { slot: PrinterSlot; label: string; bytes: Buffer } {
+    const r = this.setup.resolve(slotKey ?? 'kitchen');
+    if (r.slot.connection === 'browser' || r.slot.connection === 'screen') {
+      throw new PrintError(
+        `The ${r.label} on this PC prints from a screen, not from the PC itself, so the cloud's ticket cannot be printed here. Change it in Printer Setup on this PC.`,
+        false,
+      );
+    }
+    if (!doc || typeof doc !== 'object') throw new PrintError('This ticket has no content to print.', false);
+    return { slot: r.slot, label: r.label, bytes: this.docToBytes(doc as PrintDoc, r.slot) };
+  }
+
+  /** Sends the prepared bytes. Throws PrintError; `maybeSent` says whether anything could have reached the printer. */
+  sendPrepared(slot: PrinterSlot, bytes: Buffer): Promise<void> {
+    return sendBytes(slot, bytes);
+  }
+
   // ─── Test print (right now, straight to the printer, with a plain answer) ──
 
   async testSlot(rawSlot: unknown, label: string): Promise<{ ok: boolean; message: string; jobId?: string; mode: 'printer' | 'browser' | 'screen' }> {
@@ -176,6 +205,12 @@ export class PrintingService {
 
     if (slot.connection === 'screen') {
       return { ok: true, mode: 'screen', message: 'Nothing to print here: tickets for this printer appear on the Kitchen screen (open /kitchen).' };
+    }
+    if (isCloud() && slot.connection !== 'browser') {
+      return {
+        ok: false, mode: 'printer',
+        message: 'The cloud cannot reach a printer in the shop. Test this printer on the shop PC (open Admin there, then Printer Setup). The shop PC prints the cloud\'s tickets with its own Printer Setup.',
+      };
     }
     if (slot.connection === 'browser') {
       // a test page that the screen prints in the browser
@@ -277,6 +312,21 @@ export class PrintingService {
         .get(r.slot) as { last_error: string | null } | undefined;
       return { slot: key, label: this.setup.resolve(key).label, failedCount: r.n, lastError: last?.last_error ?? null, oldestAt: r.oldest };
     });
+    if (isCloud()) {
+      const cutoff = new Date(Date.now() - 90_000).toISOString();
+      const stuck = this.db.raw
+        .prepare(
+          `SELECT COUNT(*) n, MIN(created_at) oldest FROM print_jobs
+            WHERE agent_state IN ('waiting','leased') AND status='queued' AND browser=0 AND type IN ('kot','bill') AND created_at < ?`,
+        )
+        .get(cutoff) as { n: number; oldest: string | null };
+      if (stuck.n > 0) {
+        problems.push({
+          slot: 'agent', label: 'Shop PC (print agent)', failedCount: stuck.n, oldestAt: stuck.oldest ?? cutoff,
+          lastError: `${stuck.n} ticket(s) are waiting for the shop PC. Is the shop PC switched on and connected to the internet?`,
+        });
+      }
+    }
     const waiting = (this.db.raw.prepare(`SELECT COUNT(*) n FROM print_jobs WHERE browser=1 AND status='queued' AND type IN ('kot','bill')`).get() as { n: number }).n;
     return { problems, browserWaiting: waiting };
   }
@@ -295,6 +345,21 @@ export class PrintingService {
 
   async retryJob(jobId: string): Promise<PrintJob> {
     this.getJob(jobId);
+    const row = this.db.raw.prepare('SELECT agent_state FROM print_jobs WHERE id=?').get(jobId) as { agent_state: string };
+    if (row.agent_state !== '') {
+      // A ticket handled by the shop PC's agent. A person may send it again only when it is NOT in the agent's hands -
+      // otherwise the same ticket could come out twice.
+      if (row.agent_state === 'leased' || row.agent_state === 'printing') {
+        throw new BadRequestException('The shop PC is printing this ticket right now. Wait a moment, then look at the printer.');
+      }
+      this.db.raw
+        .prepare(
+          `UPDATE print_jobs SET agent_state='waiting', status='queued', last_error=NULL, leased_by=NULL, lease_until=NULL
+            WHERE id=? AND status<>'done'`,
+        )
+        .run(jobId);
+      return this.getJob(jobId);
+    }
     this.db.raw.prepare(`UPDATE print_jobs SET status='queued' WHERE id=? AND status<>'done'`).run(jobId);
     await this.attempt(jobId);
     return this.getJob(jobId);

@@ -4,6 +4,7 @@ import * as QRCode from 'qrcode';
 import { DatabaseService } from '../../database/database.service';
 import { SettingsService } from '../settings/settings.service';
 import { appVersion, isInstalled } from '../../version';
+import { isCloud } from '../../cloud/role';
 
 /** Public (no login): what the first-run wizard and the "share with staff" page need. Nothing secret. */
 @Controller('api/setup')
@@ -32,6 +33,7 @@ export class SetupController {
     const waiterUrl = `${base}/waiter`;
     return {
       version: appVersion(),
+      role: isCloud() ? 'cloud' : 'local',
       installed: isInstalled(),
       needsSetup,
       restaurantName: this.settings.get().restaurantName,

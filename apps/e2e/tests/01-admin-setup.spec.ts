@@ -7,7 +7,7 @@ import { test, expect } from '@playwright/test';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { login, printer } from '../support/helpers';
+import { login, printer, CLOUD } from '../support/helpers';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -50,9 +50,14 @@ test('admin sets up the network printer: Find my printer, Test print, Save', asy
   await expect(page.getByTestId('kitchen-port')).toHaveValue('9100');
 
   await page.getByTestId('kitchen-test').click();
-  await expect(page.getByTestId('kitchen-result')).toContainText('Printed.');
-  const test = await printer.waitFor('test page', (t) => t.includes('TEST PRINT'));
-  expect(test.cut).toBe(true);
+  if (CLOUD) {
+    // The cloud has no printer to reach: it says so plainly instead of pretending. The shop PC prints the cloud's tickets.
+    await expect(page.getByTestId('kitchen-result')).toContainText('cannot reach a printer in the shop');
+  } else {
+    await expect(page.getByTestId('kitchen-result')).toContainText('Printed.');
+    const test = await printer.waitFor('test page', (t) => t.includes('TEST PRINT'));
+    expect(test.cut).toBe(true);
+  }
 
   await page.getByTestId('save-printers').click();
   await expect(page.getByText('Printer setup saved')).toBeVisible();

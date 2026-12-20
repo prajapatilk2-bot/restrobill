@@ -230,6 +230,12 @@ describeIf('stage B: the cloud is primary', () => {
     const stillDefault = await second.api('POST', '/api/auth/login', { userId: admin.id, pin: '0000' });
     assert.ok(stillDefault.status >= 400, 'the admin PIN was reset to the default by the restart');
 
+    // The admin already changed the default PIN, so the first-run wizard and the "change your PIN" screen must not come back.
+    const info = await second.api('GET', '/api/setup/info');
+    assert.equal(info.body.needsSetup, false, 'the first-run wizard came back after the restart');
+    const relogin = await second.api('POST', '/api/auth/login', { userId: admin.id, pin: '4821' });
+    assert.equal(relogin.body.requirePinChange, false, 'the admin was asked to change the PIN again after the restart');
+
     const tok2 = (await second.adminToken('4821')).token;
 
     const bills = await second.api('GET', '/api/bills', null, tok2);
