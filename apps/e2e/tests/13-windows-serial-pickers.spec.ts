@@ -7,7 +7,10 @@
  * That is checked on the client's PC with scripts\printer-check.bat.
  */
 import { test, expect } from '@playwright/test';
-import { login, openPrinterSetup, fillSlot, savePrinters, resetPrintersToBaseline } from '../support/helpers';
+import { login, openPrinterSetup, fillSlot, savePrinters, resetPrintersToBaseline, CLOUD } from '../support/helpers';
+
+// On the cloud: Windows and serial printer pickers belong to the shop PC. Covered by apps/server/test/cloud-stage-c.test.js (cloud + shop PC + fake printer).
+test.skip(CLOUD, 'the cloud has no printer: tickets go to the shop PC agent');
 
 test.describe.configure({ mode: 'serial' });
 

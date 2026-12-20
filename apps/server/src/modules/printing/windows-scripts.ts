@@ -60,7 +60,7 @@ $ErrorActionPreference = 'Stop'
 try {
   $p = New-Object System.IO.Ports.SerialPort $PortName, $BaudRate, 'None', 8, 'One'
   $p.WriteTimeout = 8000
-  $p.Open()
+  try { $p.Open() } catch { [Console]::Error.WriteLine('SERIALOPEN:' + $_.Exception.Message); exit 3 }
   $bytes = [System.IO.File]::ReadAllBytes($FilePath)
   $p.Write($bytes, 0, $bytes.Length)
   Start-Sleep -Milliseconds 400

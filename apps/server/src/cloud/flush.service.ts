@@ -1,9 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type { SyncEntityType } from '@restrobill/shared';
 import { DatabaseService } from '../database/database.service';
 import { DOC_BUILDERS } from '../modules/sync/sync-entities';
 import { SafeStoreService, SafeStoreUnavailable, type SafeDoc } from './safe-store';
 import { sealPinHash } from './pin-vault';
+import { CLOUD_BUILDERS, isCloudOnly, type CloudOnlyType } from './entities';
 
 interface OutboxRow {
   seq: number;
@@ -81,14 +81,16 @@ export class CloudFlushService {
 
     const docs: SafeDoc[] = [];
     for (const r of latest.values()) {
-      const build = DOC_BUILDERS[r.entity as SyncEntityType];
+      const build = isCloudOnly(r.entity)
+        ? CLOUD_BUILDERS[r.entity as CloudOnlyType]
+        : (DOC_BUILDERS as Record<string, ((db: typeof this.db.raw, id: string) => Record<string, unknown> | null) | undefined>)[r.entity];
       if (!build) {
         this.logger.warn(`Unknown entity "${r.entity}" in the change log; skipped.`);
         continue;
       }
       const doc = r.op === 'delete' ? null : build(this.db.raw, r.entity_id);
       docs.push({
-        type: r.entity as SyncEntityType,
+        type: r.entity,
         id: r.entity_id,
         // A row that has gone from the live tables is a delete even if the
         // change log called it an upsert.
@@ -140,12 +142,14 @@ export class CloudFlushService {
     const gone = users.filter((d) => d.op === 'delete').map((d) => d.id);
     const live = users.filter((d) => d.op === 'upsert').map((d) => d.id);
 
-    const sealed: { userId: string; sealed: string }[] = [];
+    const sealed: { userId: string; sealed: string; pinChangedAt: string | null }[] = [];
     for (const id of live) {
       const row = this.db.raw
-        .prepare('SELECT pin_hash FROM users WHERE id = ?')
-        .get(id) as { pin_hash: string } | undefined;
-      if (row?.pin_hash) sealed.push({ userId: id, sealed: sealPinHash(row.pin_hash, this.store.pinPepper) });
+        .prepare('SELECT pin_hash, pin_changed_at FROM users WHERE id = ?')
+        .get(id) as { pin_hash: string; pin_changed_at: string | null } | undefined;
+      if (row?.pin_hash) {
+        sealed.push({ userId: id, sealed: sealPinHash(row.pin_hash, this.store.pinPepper), pinChangedAt: row.pin_changed_at });
+      }
     }
     await this.store.putPinVerifiers(sealed);
     await this.store.deletePinVerifiers(gone);

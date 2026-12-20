@@ -14,7 +14,12 @@ import {
 } from './windows-scripts';
 
 export class PrintError extends Error {
-  constructor(readonly plain: string) {
+  /**
+   * Could any byte of the ticket have reached the printer? `false` only when it provably could not (the connection was
+   * refused, the printer name does not exist...). When in doubt it stays `true`: the print agent then asks a person
+   * instead of printing the same ticket a second time.
+   */
+  constructor(readonly plain: string, readonly maybeSent: boolean = true) {
     super(plain);
   }
 }
@@ -72,7 +77,7 @@ function powershell(args: string[], timeoutMs = 20_000): Promise<{ stdout: strin
       { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
       (error, stdout, stderr) => {
         const e = error as (NodeJS.ErrnoException & { code?: number | string }) | null;
-        if (e && (e.code === 'ENOENT')) return reject(new PrintError('PowerShell was not found on this PC, so Windows printers cannot be used.'));
+        if (e && (e.code === 'ENOENT')) return reject(new PrintError('PowerShell was not found on this PC, so Windows printers cannot be used.', false));
         resolve({ stdout: String(stdout), stderr: String(stderr), code: e ? (typeof e.code === 'number' ? e.code : 1) : 0 });
       },
     );
@@ -100,16 +105,19 @@ function sendNetwork(slot: PrinterSlot, data: Buffer): Promise<void> {
   return new Promise((resolve, reject) => {
     const socket = new net.Socket();
     let finished = false;
+    let connected = false;
     const done = (err?: NodeJS.ErrnoException): void => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
       socket.destroy();
-      if (err) reject(new PrintError(networkProblem(slot, err))); else resolve();
+      // before the connection was made nothing could have been sent
+      if (err) reject(new PrintError(networkProblem(slot, err), connected)); else resolve();
     };
     const timer = setTimeout(() => done(Object.assign(new Error('timeout'), { code: 'PRINTER_TIMEOUT' })), 6000);
     socket.on('error', (e) => done(e as NodeJS.ErrnoException));
     socket.connect(slot.port, slot.host, () => {
+      connected = true;
       socket.write(data, (err) => {
         if (err) return done(err as NodeJS.ErrnoException);
         // a short pause so the printer can take all the data before we hang up
@@ -121,13 +129,14 @@ function sendNetwork(slot: PrinterSlot, data: Buffer): Promise<void> {
 
 async function sendWindows(slot: PrinterSlot, data: Buffer): Promise<void> {
   if (simulated()) return writeSimulated(slot.windowsPrinter, data);
-  if (!IS_WINDOWS) throw new PrintError('Windows printers can only be used when RestroBill runs on a Windows PC.');
+  if (!IS_WINDOWS) throw new PrintError('Windows printers can only be used when RestroBill runs on a Windows PC.', false);
   const file = path.join(os.tmpdir(), `esc_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.prn`);
   fs.writeFileSync(file, data);
   try {
     const script = tempScript('rawprint', RAW_PRINT_PS1);
     const r = await powershell(['-File', script, '-PrinterName', slot.windowsPrinter, '-FilePath', file]);
-    if (r.code !== 0) throw new PrintError(windowsProblem(slot, r.stderr));
+    // OPEN / STARTDOC / STARTPAGE fail before any data is written; a WRITE failure may have sent part of it
+    if (r.code !== 0) throw new PrintError(windowsProblem(slot, r.stderr), !/OPEN:|STARTDOC|STARTPAGE/.test(r.stderr));
   } finally {
     fs.promises.unlink(file).catch(() => undefined);
   }
@@ -142,7 +151,7 @@ async function sendSerial(slot: PrinterSlot, data: Buffer): Promise<void> {
     try {
       const script = tempScript('serialprint', SERIAL_PRINT_PS1);
       const r = await powershell(['-File', script, '-PortName', slot.comPort, '-BaudRate', String(slot.baudRate), '-FilePath', file], 25_000);
-      if (r.code !== 0) throw new PrintError(problem);
+      if (r.code !== 0) throw new PrintError(problem, !/SERIALOPEN:/.test(r.stderr));
     } finally {
       fs.promises.unlink(file).catch(() => undefined);
     }
@@ -151,7 +160,7 @@ async function sendSerial(slot: PrinterSlot, data: Buffer): Promise<void> {
   // Linux / macOS: set the speed with stty, then write the bytes to the device
   await new Promise<void>((resolve, reject) => {
     const flag = process.platform === 'darwin' ? '-f' : '-F';
-    execFile('stty', [flag, slot.comPort, String(slot.baudRate), 'raw', '-echo'], { timeout: 5000 }, (err) => (err ? reject(new PrintError(problem)) : resolve()));
+    execFile('stty', [flag, slot.comPort, String(slot.baudRate), 'raw', '-echo'], { timeout: 5000 }, (err) => (err ? reject(new PrintError(problem, false)) : resolve()));
   });
   try {
     await fs.promises.writeFile(slot.comPort, data);

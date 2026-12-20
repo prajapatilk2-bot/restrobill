@@ -4,7 +4,10 @@
  * (Network printer = the fake printer on port 9100.)
  */
 import { test, expect } from '@playwright/test';
-import { login, printer, openPrinterSetup, fillSlot, resetPrintersToBaseline } from '../support/helpers';
+import { login, printer, openPrinterSetup, fillSlot, resetPrintersToBaseline, CLOUD } from '../support/helpers';
+
+// On the cloud: test printing straight to a printer; the cloud cannot reach shop printers. Covered by apps/server/test/cloud-stage-c.test.js (cloud + shop PC + fake printer).
+test.skip(CLOUD, 'the cloud has no printer: tickets go to the shop PC agent');
 
 test.describe.configure({ mode: 'serial' });
 

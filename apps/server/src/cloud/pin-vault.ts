@@ -1,4 +1,5 @@
 import * as crypto from 'crypto';
+import * as bcrypt from 'bcryptjs';
 
 /**
  * Staff PINs on the cloud.
@@ -52,4 +53,12 @@ export function openPinHash(sealed: string, pepper: string): string {
       'The stored staff PINs could not be read. PIN_PEPPER is probably not the same secret that was used to save them.',
     );
   }
+}
+
+/**
+ * A real bcrypt hash of a random secret: valid in shape, so the login code behaves normally, but no PIN anyone can
+ * type will ever match it. Used for a staff member whose PIN has not arrived yet.
+ */
+export function unusablePinHash(): string {
+  return bcrypt.hashSync(crypto.randomBytes(24).toString('hex'), 8);
 }

@@ -10,7 +10,7 @@
  * Money: Masala Dosa ₹100, Lassi ₹60, Butter Chicken ₹240, Chicken 65 ₹160 – GST 2.5% + 2.5%, rounded to the rupee.
  */
 import { test, expect, type Page } from '@playwright/test';
-import { newSession, printer, waiterOrder, billTotal, rs } from '../support/helpers';
+import { newSession, printer, waiterOrder, billTotal, rs, CLOUD, cloudKotJobs } from '../support/helpers';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -50,7 +50,7 @@ test('cashier logs in; T1 shows TWO open orders', async ({ browser }) => {
   await context.close();
 });
 
-test('item 8 – cancel an item: a CANCEL KOT prints; reprint a KOT: a REPRINT prints', async ({ browser }) => {
+test('item 8 – cancel an item: a CANCEL KOT prints; reprint a KOT: a REPRINT prints', async ({ browser, request }) => {
   const { page, context } = await newSession(browser, 'pos', 'Meena', '2222');
   await openTable(page, 'T1');
   await printer.reset();
@@ -59,10 +59,15 @@ test('item 8 – cancel an item: a CANCEL KOT prints; reprint a KOT: a REPRINT p
   await page.getByRole('button', { name: 'Cancel item Paneer Tikka' }).click();
   await page.getByRole('button', { name: 'Yes, cancel' }).click();
   await expect(page.getByText(/CANCEL KOT sent/)).toBeVisible();
-  const cancel = await printer.waitFor('CANCEL KOT', (t) => t.includes('CANCEL KOT'));
-  expect(cancel.text).toContain('1x Paneer Tikka');
-  expect(cancel.text).toMatch(/Table:\s+T1/);
-  expect(cancel.text).toMatch(/KOT #3\b/);
+  if (CLOUD) {
+    // nothing prints on the cloud itself: the CANCEL ticket is kept for the shop PC's agent (the third kitchen ticket)
+    await expect.poll(async () => (await cloudKotJobs(request)).length, { timeout: 15_000 }).toBe(3);
+  } else {
+    const cancel = await printer.waitFor('CANCEL KOT', (t) => t.includes('CANCEL KOT'));
+    expect(cancel.text).toContain('1x Paneer Tikka');
+    expect(cancel.text).toMatch(/Table:\s+T1/);
+    expect(cancel.text).toMatch(/KOT #3\b/);
+  }
   await expect(page.getByText('cancelled', { exact: true })).toBeVisible();
   await expect(page.getByText('KOT #3 (CANCEL)')).toBeVisible();
 
@@ -70,9 +75,13 @@ test('item 8 – cancel an item: a CANCEL KOT prints; reprint a KOT: a REPRINT p
   await printer.reset();
   await page.getByRole('button', { name: 'Reprint KOT 1', exact: true }).click();
   await expect(page.getByText(/KOT reprint sent/)).toBeVisible();
-  const re = await printer.waitFor('REPRINT of KOT #1', (t) => t.includes('REPRINT'));
-  expect(re.text).toMatch(/KOT #1\b/);
-  expect(re.text).toContain('2x Masala Dosa');
+  if (CLOUD) {
+    await expect.poll(async () => (await cloudKotJobs(request)).length, { timeout: 15_000 }).toBe(4);
+  } else {
+    const re = await printer.waitFor('REPRINT of KOT #1', (t) => t.includes('REPRINT'));
+    expect(re.text).toMatch(/KOT #1\b/);
+    expect(re.text).toContain('2x Masala Dosa');
+  }
   await context.close();
 });
 
@@ -99,6 +108,12 @@ test('bill print: the printed bill shows the discount and the total', async ({ b
   await tab(page, 'billing').click();
   await printer.reset();
   await page.getByRole('button', { name: /Print/ }).click();
+  if (CLOUD) {
+    // the cloud keeps the bill ticket for the shop PC's agent; the paper itself is tested in apps/server/test
+    await expect(page.getByText('Print queued').last()).toBeVisible();
+    await context.close();
+    return;
+  }
   const bill = await printer.waitFor('printed bill', (t) => t.includes('Bill No:'));
   expect(bill.text).toContain('E2E Kitchen');
   expect(bill.text).toMatch(/Discount:\s+-Rs\.26\.00/);
@@ -163,7 +178,7 @@ test('item 1 – full payment closes BOTH orders; the table screen then shows no
 
 test('sitting 2 – new customer on T1: only the new order is shown; void and re-make the bill; pay in cash', async ({ browser }) => {
   await waiterPlaces(browser, 'T1', [{ name: 'Butter Chicken', qty: 1 }]);
-  await printer.waitFor('KOT #4 Butter Chicken', (t) => /KOT #4\b/.test(t) && t.includes('Butter Chicken'));
+  if (!CLOUD) await printer.waitFor('KOT #4 Butter Chicken', (t) => /KOT #4\b/.test(t) && t.includes('Butter Chicken'));
 
   const { page, context } = await newSession(browser, 'pos', 'Meena', '2222');
   await openTable(page, 'T1');
@@ -210,7 +225,7 @@ test('sitting 2 – new customer on T1: only the new order is shown; void and re
 
 test('sitting 3 – cashier discount limit applies to a flat ₹ discount too; a small one is accepted; paid and freed', async ({ browser }) => {
   await waiterPlaces(browser, 'T1', [{ name: 'Lassi', qty: 2 }]);
-  await printer.waitFor('KOT #5 Lassi', (t) => /KOT #5\b/.test(t) && t.includes('2x Lassi'));
+  if (!CLOUD) await printer.waitFor('KOT #5 Lassi', (t) => /KOT #5\b/.test(t) && t.includes('2x Lassi'));
 
   const { page, context } = await newSession(browser, 'pos', 'Meena', '2222');
   await openTable(page, 'T1');
@@ -246,7 +261,7 @@ test('sitting 3 – cashier discount limit applies to a flat ₹ discount too; a
 
 test('T2: an order is billed but NOT paid yet', async ({ browser }) => {
   await waiterPlaces(browser, 'T2', [{ name: 'Chicken 65', qty: 1 }]);
-  await printer.waitFor('KOT #6 Chicken 65', (t) => /KOT #6\b/.test(t) && t.includes('Chicken 65'));
+  if (!CLOUD) await printer.waitFor('KOT #6 Chicken 65', (t) => /KOT #6\b/.test(t) && t.includes('Chicken 65'));
   const { page, context } = await newSession(browser, 'pos', 'Meena', '2222');
   await openTable(page, 'T2');
   await tab(page, 'billing').click();

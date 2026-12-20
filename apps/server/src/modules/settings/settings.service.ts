@@ -65,6 +65,9 @@ export class SettingsService implements OnApplicationBootstrap {
     return this.cache;
   }
 
+  /** Forget the remembered settings (they are read again on the next use). Used after the standby copy changes them. */
+  invalidate(): void { this.cache = null; }
+
   update(partial: Partial<Omit<RestaurantSettings, 'deviceId' | 'currency'>>): RestaurantSettings {
     this.cache = null;
 

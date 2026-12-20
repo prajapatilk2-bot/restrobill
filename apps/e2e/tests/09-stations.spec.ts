@@ -3,7 +3,10 @@
  * everything else to the Kitchen printer (A).
  */
 import { test, expect } from '@playwright/test';
-import { login, newSession, waiterOrder, printer, printerB, openPrinterSetup, fillSlot, savePrinters, resetPrintersToBaseline, baselineBeforeAll } from '../support/helpers';
+import { login, newSession, waiterOrder, printer, printerB, openPrinterSetup, fillSlot, savePrinters, resetPrintersToBaseline, baselineBeforeAll, CLOUD } from '../support/helpers';
+
+// On the cloud: tickets on station printers; on the cloud they go to the shop PC agent. Covered by apps/server/test/cloud-stage-c.test.js (cloud + shop PC + fake printer).
+test.skip(CLOUD, 'the cloud has no printer: tickets go to the shop PC agent');
 
 test.describe.configure({ mode: 'serial' });
 

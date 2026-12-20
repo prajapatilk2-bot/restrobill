@@ -108,6 +108,60 @@ function buildCloudSyncMigration(): string {
   return parts.join('\n');
 }
 
+
+/**
+ * Tables that exist only so the CLOUD can hand work to the shop PC's agent. They are captured by a SEPARATE switch
+ * (sync_flags.cloud_primary, turned on only by the cloud) so a normal billing PC - and a PC paired with the older
+ * owner-report cloud - never records or uploads them.
+ */
+const CLOUD_ONLY_TRIGGERS: { table: string; entity: string; id: (r: string) => string }[] = [
+  { table: 'print_jobs', entity: 'print_job', id: (r) => `${r}.id` },
+  { table: 'whatsapp_queue', entity: 'whatsapp_message', id: (r) => `${r}.id` },
+  { table: 'printer_setup', entity: 'printer_setup', id: (r) => `CAST(${r}.id AS TEXT)` },
+];
+
+function buildAgentMigration(): string {
+  const parts: string[] = [`
+    -- The cloud hands print jobs and WhatsApp messages to the agent on the shop PC. A job is only ever in ONE hand:
+    --   waiting  -> nobody has it yet
+    --   leased   -> an agent has it but has NOT sent anything (safe to give to someone else if the lease runs out)
+    --   printing -> bytes are about to go / are going to the printer (NEVER given out again by itself)
+    --   check    -> we cannot be sure it printed: a person must look (never printed twice by itself)
+    ALTER TABLE print_jobs ADD COLUMN agent_state TEXT NOT NULL DEFAULT '';
+    ALTER TABLE print_jobs ADD COLUMN leased_by   TEXT;
+    ALTER TABLE print_jobs ADD COLUMN lease_until TEXT;
+    ALTER TABLE whatsapp_queue ADD COLUMN agent_state TEXT NOT NULL DEFAULT '';
+    ALTER TABLE whatsapp_queue ADD COLUMN leased_by   TEXT;
+    ALTER TABLE whatsapp_queue ADD COLUMN lease_until TEXT;
+
+    -- 1 only on the cloud: capture print jobs, WhatsApp messages and the printer setup so they survive a restart.
+    ALTER TABLE sync_flags ADD COLUMN cloud_primary INTEGER NOT NULL DEFAULT 0;
+
+    -- On the shop PC: what the agent has started, written BEFORE any byte is sent, so after a crash it knows
+    -- which jobs it cannot be sure about.
+    CREATE TABLE IF NOT EXISTS agent_ledger (
+      job_id     TEXT PRIMARY KEY,
+      kind       TEXT NOT NULL,
+      state      TEXT NOT NULL CHECK (state IN ('leased','started','finished','reported')),
+      detail     TEXT,
+      updated_at TEXT NOT NULL
+    );
+  `];
+  for (const t of CLOUD_ONLY_TRIGGERS) {
+    for (const op of ['INSERT', 'UPDATE'] as const) {
+      parts.push(`
+    CREATE TRIGGER IF NOT EXISTS trg_cloud_${t.table}_${op.toLowerCase()}
+    AFTER ${op} ON ${t.table}
+    WHEN (SELECT cloud_primary FROM sync_flags WHERE id = 1) = 1
+    BEGIN
+      INSERT INTO sync_outbox (entity, entity_id, op, origin, changed_at)
+      VALUES ('${t.entity}', ${t.id('NEW')}, 'upsert', 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;`);
+    }
+  }
+  return parts.join('\n');
+}
+
 export const ALL_MIGRATIONS: Migration[] = [
   {
     name: '001_initial_schema',
@@ -476,5 +530,9 @@ export const ALL_MIGRATIONS: Migration[] = [
       -- Kitchen screen: the kitchen presses "Ready"
       ALTER TABLE kots ADD COLUMN ready_at TEXT;
     `,
+  },
+  {
+    name: '006_agent',
+    sql: buildAgentMigration(),
   },
 ];
