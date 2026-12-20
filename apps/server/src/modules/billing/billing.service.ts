@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { DatabaseService } from '../../database/database.service';
+import { readCloudConfig } from '../../cloud/role';
 import { EventsService } from '../events/events.service';
 import { SettingsService } from '../settings/settings.service';
 import { PrintingService } from '../printing/printing.service';
@@ -486,7 +487,12 @@ export class BillingService {
     const month = date.getMonth() + 1;
     const year = date.getFullYear();
     const fy = month >= 4 ? year : year - 1;
-    const fyKey = `bill_FY${fy}-${String(fy + 1).slice(2)}`;
+    // The series letter keeps the cloud ('C') and the standby PC ('L') from
+    // ever producing the same bill number. Shops running only the PC have no
+    // letter, so their numbering carries on unchanged.
+    const series = readCloudConfig().billSeries;
+    const part = series ? `${series}-` : '';
+    const fyKey = `bill_${part}FY${fy}-${String(fy + 1).slice(2)}`;
 
     const seq = this.db.raw
       .prepare<[string], { current_value: number } | undefined>(
@@ -503,7 +509,7 @@ export class BillingService {
       this.db.raw.prepare('UPDATE sequences SET current_value=? WHERE key=?').run(next, fyKey);
     }
 
-    return `INV-${fy}-${String(fy + 1).slice(2)}-${String(next).padStart(4, '0')}`;
+    return `INV-${part}${fy}-${String(fy + 1).slice(2)}-${String(next).padStart(4, '0')}`;
   }
 
   // ─── Mappers ─────────────────────────────────────────────────────────────

@@ -45,6 +45,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_restore"
+          psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_stageb"
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -60,3 +61,13 @@ jobs:
 
       - name: Run the sync tests
         run: pnpm --filter @restrobill/cloud test
+
+      # Stage B: the real server running as the cloud (RESTROBILL_ROLE=cloud)
+      # against a real PostgreSQL. It has its own database so it cannot disturb
+      # the sync tests above. Local PostgreSQL, not Neon; local process, not
+      # Render - see docs/CLOUD_PRIMARY.md section 11 for what that cannot prove.
+      - name: Run the cloud-primary tests (stage B)
+        timeout-minutes: 10
+        env:
+          TEST_DATABASE_URL: postgres://rb@127.0.0.1:5432/rb_stageb
+        run: pnpm --filter @restrobill/server exec node --test --test-concurrency=1 test/cloud-stage-b.test.js

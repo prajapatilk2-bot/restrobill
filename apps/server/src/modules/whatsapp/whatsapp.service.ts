@@ -7,6 +7,7 @@ import { BillingService } from '../billing/billing.service';
 import { SettingsService } from '../settings/settings.service';
 import type { MessagingProvider } from './messaging-provider.interface';
 import { BaileysProvider } from './baileys.provider';
+import { isCloud } from '../../cloud/role';
 import type { DomainEvent } from '@restrobill/shared';
 import type { BillFinalizedPayload } from '@restrobill/shared';
 
@@ -30,14 +31,23 @@ export class WhatsappService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    // Initialize Baileys provider (non-blocking – restaurant must work without WA)
-    const dataDir = process.env.DATA_DIR ?? path.join(process.cwd(), 'data');
-    const baileys = new BaileysProvider(dataDir);
-    this.provider = baileys;
+    // On the cloud there is no WhatsApp session: it lives on the billing PC and
+    // its session files never leave it (docs/CLOUD_PRIMARY.md section 8). A
+    // session kept in a container that is replaced at any moment would be lost
+    // each time, and two live sessions for one number would fight. Messages
+    // stay queued until the PC's agent sends them (stage C).
+    if (isCloud()) {
+      this.logger.log('Cloud mode: WhatsApp is not started here; messages stay queued for the billing PC.');
+    } else {
+      // Initialize Baileys provider (non-blocking – restaurant must work without WA)
+      const dataDir = process.env.DATA_DIR ?? path.join(process.cwd(), 'data');
+      const baileys = new BaileysProvider(dataDir);
+      this.provider = baileys;
 
-    baileys.initialize().catch((err: Error) => {
-      this.logger.warn(`WhatsApp init failed (non-fatal): ${err.message}`);
-    });
+      baileys.initialize().catch((err: Error) => {
+        this.logger.warn(`WhatsApp init failed (non-fatal): ${err.message}`);
+      });
+    }
 
     // Listen to bill finalized events
     this.events.on<BillFinalizedPayload>('bill.finalized', (e) => this.onBillFinalized(e));
