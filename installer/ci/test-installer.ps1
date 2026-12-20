@@ -42,6 +42,15 @@ function Wait-Until([scriptblock]$cond, [int]$seconds, [string]$what) {
   while ((Get-Date) -lt $end) { try { if (& $cond) { return $true } } catch { } ; Start-Sleep -Seconds 2 }
   throw "Timed out waiting for: $what"
 }
+# The updater writes update-result.json a moment AFTER the new version starts
+# answering, so always wait for the file that names the version we expect.
+function Wait-UpdateResult([string]$toVersion, [int]$seconds, [string]$what) {
+  $file = "$data\updates\update-result.json"
+  Wait-Until {
+    (Test-Path $file) -and ((Get-Content $file -Raw | ConvertFrom-Json).to -eq $toVersion)
+  } $seconds $what
+  Get-Content $file -Raw | ConvertFrom-Json
+}
 function Api($method, $path, $body = $null, $token = $null) {
   $h = @{}; if ($token) { $h['Authorization'] = "Bearer $token" }
   $args = @{ Method = $method; Uri = "http://127.0.0.1:$(Get-Port)$path"; Headers = $h; TimeoutSec = 30; UseBasicParsing = $true }
@@ -158,7 +167,7 @@ try {
   Pass 'Update now installed version 1.0.2 by itself'
   $tok = Login '4821'
   Assert (((Api GET '/api/menu/categories' $null $tok) | Where-Object { $_.name -eq 'Keep Me' })) 'data is intact after the update'
-  $res = Get-Content "$data\updates\update-result.json" -Raw | ConvertFrom-Json
+  $res = Wait-UpdateResult '1.0.2' 120 'the updater to write its result file for 1.0.2'
   Assert ($res.ok -eq $true) 'update result file says ok'
   Assert ((Get-ChildItem "$data\backups" -Directory -Filter 'pre-update-*').Count -ge 1) 'the data was backed up before the update'
 
@@ -167,8 +176,7 @@ try {
   $st = Api POST '/api/system/update/check' @{} $tok
   Assert ($st.available.version -eq '1.0.3') 'the broken update 1.0.3 is correctly signed, so it is offered'
   Api POST '/api/system/update/apply' @{} $tok | Out-Null
-  Wait-Until { (Test-Path "$data\updates\update-result.json") -and ((Get-Content "$data\updates\update-result.json" -Raw | ConvertFrom-Json).to -eq '1.0.3') } 600 'the rollback to finish'
-  $res = Get-Content "$data\updates\update-result.json" -Raw | ConvertFrom-Json
+  $res = Wait-UpdateResult '1.0.3' 600 'the rollback to finish'
   Assert ($res.ok -eq $false -and $res.rolledBack -eq $true) 'the broken update was rolled back by itself'
   Wait-Until { (Get-Service RestroBill).Status -eq 'Running' -and (Http-Code '/api/status') -eq 200 } 180 'old version running again'
   Assert ((Api GET '/api/setup/info').version -eq '1.0.2') 'RestroBill is back on 1.0.2 and answering'

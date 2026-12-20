@@ -79,6 +79,7 @@ export async function applyUpdate(job: UpdateJob, deps: UpdaterDeps): Promise<Up
   const result = (ok: boolean, rolledBack: boolean, reason?: string): UpdateResult =>
     ({ ok, rolledBack, from: job.oldVersion, to: job.newVersion, reason, finishedAt: new Date().toISOString() });
   const finish = (r: UpdateResult): UpdateResult => {
+    fs.mkdirSync(path.join(job.dataDir, 'updates'), { recursive: true });
     fs.writeFileSync(path.join(job.dataDir, 'updates', 'update-result.json'), JSON.stringify(r, null, 2));
     writeStatus(job.dataDir, r.ok ? 'done' : r.rolledBack ? 'rolled_back' : 'failed', { from: r.from, to: r.to, reason: r.reason });
     return r;
