@@ -76,3 +76,79 @@ jobs:
             apps/e2e/report
             apps/e2e/test-results
           if-no-files-found: ignore
+
+  # The same browser tests, but the server runs as the CLOUD (RESTROBILL_ROLE=cloud):
+  # every write is held until PostgreSQL has it. Local PostgreSQL, not Neon; a local
+  # process, not Render - see docs/CLOUD_PRIMARY.md for what that cannot prove.
+  browser-e2e-cloud:
+    name: Browser tests with the server running as the cloud (real PostgreSQL)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rb
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: rb_e2ecloud
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rb"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PNPM_NO_RELEASE_AGE_POLICY: "true"
+      # Test-only values: this database is thrown away with the runner.
+      RESTROBILL_ROLE: cloud
+      DATABASE_URL: postgres://rb@127.0.0.1:5432/rb_e2ecloud
+      RESTAURANT_ID: 5b0a7a0e-3c6d-4a53-9e0b-2f6f5d9c1a11
+      PIN_PEPPER: ci-test-pepper-not-a-secret-0123456789
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install pnpm
+        run: npm install -g pnpm@10.28.0
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared, server and web
+        run: |
+          pnpm --filter @restrobill/shared build
+          pnpm --filter @restrobill/server build
+          pnpm --filter @restrobill/web build
+
+      - name: Install the browser
+        run: pnpm --filter @restrobill/e2e exec playwright install --with-deps chromium
+
+      - name: Browser tests (server as the cloud, empty PostgreSQL, screens only)
+        run: pnpm --filter @restrobill/e2e test
+
+      - name: Everything the screens did is in PostgreSQL, and no PIN is stored in the clear
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+          q() { psql "$DATABASE_URL" -tAc "$1"; }
+          test "$(q "SELECT count(*) FROM entities WHERE entity_type='bill' AND NOT deleted")" -ge 1
+          test "$(q "SELECT count(*) FROM entities WHERE entity_type='order' AND NOT deleted")" -ge 1
+          test "$(q "SELECT count(*) FROM staff_pin_verifiers")" -ge 1
+          test "$(q "SELECT count(*) FROM staff_pin_verifiers WHERE sealed NOT LIKE 'v1.%' OR sealed LIKE '%\$2b\$%' OR sealed LIKE '%\$2a\$%'")" -eq 0
+          echo "bills:  $(q "SELECT count(*) FROM entities WHERE entity_type='bill' AND NOT deleted")"
+          echo "orders: $(q "SELECT count(*) FROM entities WHERE entity_type='order' AND NOT deleted")"
+
+      - name: Keep the test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report-cloud
+          path: |
+            apps/e2e/report
+            apps/e2e/test-results
+          if-no-files-found: ignore

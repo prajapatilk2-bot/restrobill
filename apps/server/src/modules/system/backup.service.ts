@@ -4,6 +4,7 @@ import * as path from 'path';
 import Database from 'better-sqlite3';
 import { DatabaseService } from '../../database/database.service';
 import { dataDir, isInstalled } from '../../version';
+import { isCloud } from '../../cloud/role';
 
 export interface BackupInfo {
   name: string;
@@ -99,6 +100,16 @@ export class BackupService implements OnApplicationBootstrap, OnApplicationShutd
    * healthy RestroBill database) and placed next to the live database; the app restarts and swaps it in at start-up.
    */
   async restore(name: string): Promise<{ restarting: boolean; safetyBackup: string }> {
+    // On the cloud the working copy is rebuilt from PostgreSQL every time the
+    // server starts, so restoring a file here would be undone a moment later
+    // while the screen said "restored". Refuse instead of pretending.
+    if (isCloud()) {
+      throw new BadRequestException(
+        'On the cloud, your data lives in the cloud database (PostgreSQL/Neon), not in this file, ' +
+          'so a file restore here would be undone at the next start. Nothing was changed. ' +
+          'Restore from the cloud database provider\'s own backup instead.',
+      );
+    }
     if (!NAME_RE.test(name)) throw new BadRequestException('That is not a backup file name.');
     const src = path.join(this.dir, name);
     if (!fs.existsSync(src)) throw new NotFoundException('Backup not found.');

@@ -225,3 +225,93 @@ Reused: change capture (triggers), the Postgres entity store, one-time pairing c
 backup + restore, the owner page, the three-part test harness.
 Replaced: "the PC uploads, the cloud only stores" becomes "the cloud writes first, the PC copies". `docs/CLOUD_SYNC.md` gets a
 note pointing here.
+
+---
+
+## 15. Stage B – what is built, how to run it, what is proven (and what is not)
+
+**In one line:** the same RestroBill program can now run as **the cloud**. It serves the Admin, POS and Waiter screens, takes
+every write, and **does not tell the screen "saved" until PostgreSQL (Neon) has the change**.
+
+### 15.1 How it works (option 3, as agreed in section 3)
+
+```
+ screen ──► RestroBill (cloud) ──► working copy (fast, inside the container)
+                                         │
+                                         └──► PostgreSQL / Neon  ◄── the SAFE store
+```
+
+1. A screen sends a change (an order, a payment, a menu edit…).
+2. The program applies it to its fast working copy, exactly as it always did.
+3. **Before answering**, it writes that change to PostgreSQL in one transaction.
+   - PostgreSQL has it → the screen gets "saved".
+   - PostgreSQL does not → the screen gets **503 "NOT saved"** and says so in plain words. Sending the same order again
+     cannot make a second one (every order carries an idempotency key).
+4. When the container starts (a deploy, a crash, Render waking up), the working copy is **rebuilt from PostgreSQL before
+   the first request is answered**. Anything PostgreSQL never confirmed is gone – which is exactly what the 503 already told you.
+
+On the billing PC **nothing changes**: with no cloud settings, none of this code runs and no PostgreSQL connection is opened.
+
+### 15.2 Settings (typed by the owner into the cloud host – never into chat, never into the repository)
+
+| Setting | What it is |
+|---|---|
+| `RESTROBILL_ROLE=cloud` | Switches this program into cloud mode. Without it, it is the normal billing PC. |
+| `DATABASE_URL` | The PostgreSQL / Neon address. **A secret.** |
+| `RESTAURANT_ID` | A UUID. Every row is stamped with it; one restaurant can never read another's. |
+| `PIN_PEPPER` | A secret (16+ characters). Staff PIN hashes are **encrypted with it** before they are stored, so a leaked database alone cannot be used to guess 4-digit PINs. Type it once here and once on the PC (stage C). **If it is lost, staff PINs cannot be read** and the owner must set new ones. |
+| `JWT_SECRET` | As before (strong, random). |
+| `BILL_SERIES` | Optional. Default `C` on the cloud, so bills read `INV-C-2026-27-0001` and can never collide with the PC's `L` series (stage C). |
+
+The program **refuses to start** if `DATABASE_URL`, `RESTAURANT_ID` or `PIN_PEPPER` is missing, or if PostgreSQL cannot be
+reached – a cloud that cannot keep orders must not accept them.
+
+### 15.3 What is different on the cloud (on purpose)
+
+- **WhatsApp is not started on the cloud.** It lives on the billing PC and its session files never leave it (section 8). Messages
+  stay queued. (Stage C: the PC's agent sends them.)
+- **File restore is refused** in Admin → System: the data lives in PostgreSQL, so a restored file would be silently undone at the
+  next start. The refusal says why and that nothing was changed. Restore from Neon's own backups.
+- Staff whose PIN is missing from the store keep their account but cannot log in until the owner sets a new PIN (a warning is logged).
+- Only **one** cloud copy may run for a restaurant (the working copy is in memory). Render free/Starter run one.
+
+### 15.4 What the tests proved (all on a **local** PostgreSQL 16, with the **real built server** as a child process)
+
+`apps/server/test/cloud-stage-b.test.js` (7 tests) and the whole existing browser suite run again with the server as the cloud:
+
+| Check | Result |
+|---|---|
+| A normal day: menu, table, order, bill are in PostgreSQL – not only in the container | PASSED |
+| Container killed and replaced (empty working copy): bill `INV-C-…`, order and its items, table, menu all come back | PASSED |
+| The staff PIN set before the restart still works; the admin is **not** reset to `0000` | PASSED |
+| PINs are stored sealed (`v1.…`), never as a bcrypt hash in the clear | PASSED |
+| PostgreSQL cut off **while running**: order answered **503 "NOT saved"**, never success | PASSED |
+| …then the same order sent again → **exactly one** order in PostgreSQL | PASSED |
+| PostgreSQL unreachable at start → the cloud refuses to start and says why | PASSED |
+| A second restaurant on the same PostgreSQL sees none of the first one's data and cannot write into it | PASSED |
+| Same order sent twice → one order | PASSED |
+| File restore refused on the cloud, nothing changed | PASSED |
+| **All 60 existing browser tests** (real Chromium, empty data, screens only) with the server as the cloud: 60 passed, 1 skipped (WhatsApp QR needs real WhatsApp) | PASSED |
+| The same 60 on the billing PC (no cloud settings) still pass | PASSED |
+
+### 15.5 What is NOT proven (said plainly)
+
+- **Not tested against real Neon or real Render.** Local PostgreSQL and a local process cannot show Neon's wake-up delay, TLS, the
+  pooler, connection limits, or Render sleeping. That is stage E, with you.
+- **Speed is not measured.** Every change now waits for one PostgreSQL round trip. On a local database that is milliseconds; on
+  Neon over the internet it will be longer. Nobody has timed a real rush hour.
+- **Start-up time grows with history.** The rebuild reads every document. It was only run with test-sized data. Stage D should
+  measure it with a year of bills before you rely on it.
+- **Half-saved window:** a change that got a 503 may still sit in the container and be retried in the background (every 15 s). If the
+  container is replaced before PostgreSQL ever takes it, it is gone. That is why the screen must (and does) say "NOT saved".
+- **Browser tests are one process, not the three-part rig.** The PC (SQLite) and the fake printer parts of the three-part test belong to
+  stage C and D; stage B proves the cloud half.
+- **6-digit PINs are not enforced yet.** That changes how every shop logs in and needs your answer to question 5 in section 13.
+- The older `apps/cloud` owner-report program is unchanged. Rows the cloud now writes share its `entities` table (marked `origin = 'cloud'`);
+  how the owner page shows them is not checked in this stage.
+
+### 15.6 Assumptions I made so stage B could start (change them and I will redo what depends on them)
+
+Section 13 is still unanswered, so stage B follows my recommended answers: **option 3**, **one cloud per restaurant**, **two bill series
+`C`/`L`** (your accountant has not been asked yet), and the **PIN secret**. Nothing here is hard to change *except* the bill series – if the
+accountant refuses two series, tell me before any real bill is made on the cloud.
