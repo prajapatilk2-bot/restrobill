@@ -51,7 +51,7 @@ function kotLines(doc: Extract<PrintDoc, { kind: 'kot' }>, width: number): Ticke
   const L: TicketLine[] = [];
   if (doc.reprint || kot.isReprint) L.push(center('*** REPRINT ***', true), { t: 'blank' });
   L.push(kot.isCancel ? center('=== CANCEL KOT ===', true) : center('--- KOT ---', true), { t: 'blank' });
-  L.push(center(`KOT #${kot.kotNumber}`, true), { t: 'blank' });
+  L.push(center(`KOT #${kot.kotSeries ?? ''}${kot.kotNumber}`, true), { t: 'blank' });
   if (doc.stationName) L.push(text(twoCol(width, 'Station:', doc.stationName)));
   L.push(kot.tableName ? text(twoCol(width, 'Table:', kot.tableName)) : text('TAKEAWAY'));
   L.push(text(twoCol(width, 'Waiter:', kot.waiterName)));

@@ -535,4 +535,12 @@ export const ALL_MIGRATIONS: Migration[] = [
     name: '006_agent',
     sql: buildAgentMigration(),
   },
+  {
+    name: '007_kot_series',
+    sql: `
+      -- 'L' on a standby PC that is paired with the cloud, so a ticket it makes is "KOT #L3" and can never be mistaken for the
+      -- cloud's "KOT #3". Empty everywhere else: numbering carries on exactly as before.
+      ALTER TABLE kots ADD COLUMN kot_series TEXT NOT NULL DEFAULT '';
+    `,
+  },
 ];

@@ -1,5 +1,7 @@
 import React, { useEffect } from 'react';
+import { kotLabel } from '@restrobill/shared';
 import { createRoot } from 'react-dom/client';
+import { FailoverBar } from '../components/FailoverBar';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Toaster } from 'react-hot-toast';
@@ -28,7 +30,7 @@ function KotCard({ k, onReady, busy }: { k: KotTicket; onReady: () => void; busy
     >
       <div className="flex items-start justify-between">
         <div>
-          <div className="text-2xl font-extrabold">KOT #{k.kotNumber}</div>
+          <div className="text-2xl font-extrabold">KOT #{kotLabel(k)}</div>
           <div className="text-lg font-semibold">{k.tableName ?? 'TAKEAWAY'}</div>
         </div>
         <div className="text-right text-sm text-gray-500">
@@ -117,5 +119,8 @@ function App() {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <QueryClientProvider client={qc}><App /></QueryClientProvider>,
+  <>
+    <FailoverBar />
+    <QueryClientProvider client={qc}><App /></QueryClientProvider>
+  </>,
 );

@@ -8,7 +8,7 @@ import {
 } from '../../lib/api';
 import { Button, Badge, Spinner, Modal, Input } from '../../components';
 import { wsClient } from '../../lib/ws';
-import type { Bill, Order, Payment, KotTicket } from '@restrobill/shared';
+import { kotLabel, type Bill, type Order, type Payment, type KotTicket } from '@restrobill/shared';
 
 const confirmedPaid = (b: Bill): number =>
   b.payments.filter((p) => p.status === 'confirmed').reduce((sum, p) => sum + p.amount, 0);
@@ -265,10 +265,10 @@ function OrderCard({ order: o, billedItemIds }: { order: Order; billedItemIds: S
         <div className="mt-3 pt-2 border-t flex flex-wrap gap-2">
           {kotList.map((k) => (
             <span key={k.id} className="inline-flex items-center gap-2 text-xs bg-gray-50 border rounded-full pl-3 pr-1 py-0.5">
-              <span>KOT #{k.kotNumber}{k.isCancel ? ' (CANCEL)' : ''}</span>
+              <span>KOT #{kotLabel(k)}{k.isCancel ? ' (CANCEL)' : ''}</span>
               <button
                 className="px-2 py-0.5 rounded-full bg-white border hover:bg-gray-100"
-                aria-label={`Reprint KOT ${k.kotNumber}${k.isCancel ? ' cancel' : ''}`}
+                aria-label={`Reprint KOT ${kotLabel(k)}${k.isCancel ? ' cancel' : ''}`}
                 disabled={reprint.isPending}
                 onClick={() => reprint.mutate(k.id)}
               >

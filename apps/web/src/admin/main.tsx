@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
+import { FailoverBar } from '../components/FailoverBar';
 import { BrowserRouter, Routes, Route, NavLink, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'react-hot-toast';
@@ -19,6 +20,8 @@ import WelcomePage from './pages/Welcome';
 import SharePage from './pages/Share';
 import SystemPage from './pages/System';
 import StandbyPage from './pages/Standby';
+import ConflictsPage from './pages/Conflicts';
+import FreeOrPaidPage from './pages/FreeOrPaid';
 import PrinterSetupPage from './pages/PrinterSetup';
 import PrinterHelpPage from './pages/PrinterHelp';
 
@@ -35,6 +38,8 @@ function Layout() {
     { to: '/admin/printers',  label: '🖨️ Printers' },
     { to: '/admin/whatsapp',  label: '💬 WhatsApp' },
     { to: '/admin/standby',   label: '🖥️ Shop PC' },
+    { to: '/admin/conflicts', label: '⚖️ Conflicts' },
+    { to: '/admin/plan',      label: '💡 Free or paid?' },
     { to: '/admin/system',    label: '🛠️ System' },
     { to: '/admin/cloud',     label: '☁️ Cloud Sync' },
   ];
@@ -72,6 +77,8 @@ function Layout() {
           <Route path="whatsapp"  element={<WhatsAppPage />} />
           <Route path="system"    element={<SystemPage />} />
           <Route path="standby"   element={<StandbyPage />} />
+          <Route path="conflicts" element={<ConflictsPage />} />
+          <Route path="plan"      element={<FreeOrPaidPage />} />
           <Route path="cloud"     element={<CloudSyncPage />} />
           <Route path="*"         element={<Navigate to="dashboard" replace />} />
         </Routes>
@@ -108,5 +115,8 @@ function App() {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <QueryClientProvider client={qc}><App /></QueryClientProvider>,
+  <>
+    <FailoverBar />
+    <QueryClientProvider client={qc}><App /></QueryClientProvider>
+  </>,
 );

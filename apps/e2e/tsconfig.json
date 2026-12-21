@@ -7,7 +7,15 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
-  "include": ["tests", "support", "playwright.config.ts"]
+  "include": [
+    "failover",
+    "failover.config.ts",
+    "playwright.config.ts",
+    "support",
+    "tests"
+  ]
 }

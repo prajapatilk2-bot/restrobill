@@ -51,6 +51,8 @@ class Node {
   constructor(opts = {}) {
     this.dataDir = opts.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'rb-node-'));
     this.extraEnv = opts.env ?? {};
+    // like a real server, the login secret stays the same across restarts (otherwise every login would be thrown away)
+    this.jwtSecret = crypto.randomBytes(32).toString('hex');
     this.proc = null;
     this.log = [];
   }
@@ -58,7 +60,8 @@ class Node {
   baseEnv() { return {}; }
 
   async start() {
-    this.port = await freePort();
+    // a restarted server keeps its address (the shop PC was paired with that address)
+    this.port = this.port ?? (await freePort());
     const env = { ...process.env };
     for (const k of ['RESTROBILL_ROLE', 'DATABASE_URL', 'RESTAURANT_ID', 'PIN_PEPPER', 'BILL_SERIES']) delete env[k];
     this.proc = spawn(process.execPath, [SERVER], {
@@ -66,7 +69,7 @@ class Node {
         ...env,
         DATA_DIR: this.dataDir,
         PORT: String(this.port),
-        JWT_SECRET: crypto.randomBytes(32).toString('hex'),
+        JWT_SECRET: this.jwtSecret,
         NODE_ENV: 'test',
         PRINT_RETRY_MS: '1000',
         ...this.baseEnv(),
