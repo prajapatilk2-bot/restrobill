@@ -124,9 +124,13 @@ test('slow / hanging cloud: order, KOT and bill speed on the PC is unaffected', 
   const base = await timings(100, 20);
 
   proxy.mode = 'hang';
-  await pc.syncNow();
-  await sleep(500);
-  const hung = await pc.status();
+  // Wait until the worker really is stuck on the hanging cloud. A fixed 500 ms was a race: the PC's own automatic sync
+  // after the last sale could still be finishing, so the new one had not started yet ("pending" instead of "syncing").
+  const hung = await waitFor('the sync worker to be stuck waiting for the cloud', async () => {
+    await pc.syncNow();
+    const s = await pc.status();
+    return s.state === 'syncing' ? s : false;
+  }, 15_000, 300);
   assert.equal(hung.state, 'syncing', 'worker is stuck waiting for the cloud');
   const during = await timings(200, 20);
   const stillHung = await pc.status();
