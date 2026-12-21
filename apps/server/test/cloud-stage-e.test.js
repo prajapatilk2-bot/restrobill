@@ -14,7 +14,8 @@ const ROOT = path.join(__dirname, '..', '..', '..');
 
 // ── render.yaml: the settings the owner will be asked for ──────────────────────
 describe('render.yaml', () => {
-  const text = fs.readFileSync(path.join(ROOT, 'render.yaml'), 'utf8');
+  // Windows checks files out with \r\n line endings; the reader below must not care
+  const text = fs.readFileSync(path.join(ROOT, 'render.yaml'), 'utf8').replace(/\r\n/g, '\n');
   // tiny reader for the "- key: NAME" blocks
   const vars = {};
   for (const m of text.matchAll(/- key: (\w+)\n\s+(sync: false|generateValue: true|value: ([^\n]+))/g)) {
@@ -44,7 +45,7 @@ describe('render.yaml', () => {
   });
 
   test('the guide names every setting that render.yaml asks for', () => {
-    const guide = fs.readFileSync(path.join(ROOT, 'docs', 'DEPLOY_CLOUD.md'), 'utf8');
+    const guide = fs.readFileSync(path.join(ROOT, 'docs', 'DEPLOY_CLOUD.md'), 'utf8').replace(/\r\n/g, '\n');
     for (const k of ['DATABASE_URL', 'JWT_SECRET', 'PIN_PEPPER', 'SETUP_KEY', 'RESET_STAFF_PINS']) {
       assert.ok(guide.includes(k), `docs/DEPLOY_CLOUD.md does not mention ${k}`);
     }
