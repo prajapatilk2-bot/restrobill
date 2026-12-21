@@ -267,3 +267,14 @@ test('service install uses the right NSSM settings: auto start, restart after a 
   assert.equal(parseScState('STATE              : 1  STOPPED'), 'stopped');
   assert.equal(parseScState('FAILED 1060'), 'missing');
 });
+
+// ── updates served from a public downloads repository (the source repository can stay private) ──
+test('the update package is found next to the manifest on a GitHub "latest" download link', () => {
+  const manifestUrl = 'https://github.com/owner/restrobill-downloads/releases/latest/download/manifest.json';
+  assert.equal(
+    M.resolvePackageUrl(manifestUrl, 'restrobill-update-1.0.2.tgz'),
+    'https://github.com/owner/restrobill-downloads/releases/latest/download/restrobill-update-1.0.2.tgz',
+  );
+  // a full address in the manifest is used as it is
+  assert.equal(M.resolvePackageUrl(manifestUrl, 'https://cdn.example.com/a.tgz'), 'https://cdn.example.com/a.tgz');
+});
