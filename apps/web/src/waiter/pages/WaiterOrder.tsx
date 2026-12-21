@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { tables as tablesApi, menu as menuApi, orders as ordersApi, rupeesDisplay } from '../../lib/api';
-import { useAuthStore } from '../../lib/auth-store';
+import { putOrder, sendOne, newOrderKey, type QueuedOrder } from '../../lib/order-queue';
 import { Button, Spinner, Input, VegDot } from '../../components';
 import type { MenuItem } from '@restrobill/shared';
 
@@ -30,7 +30,6 @@ function useOnline() {
 export default function WaiterOrderPage() {
   const { tableId } = useParams<{ tableId: string }>();
   const navigate = useNavigate();
-  const { user } = useAuthStore();
   const online = useOnline();
 
   const [search, setSearch] = useState('');
@@ -75,34 +74,40 @@ export default function WaiterOrderPage() {
   const cartTotal = cart.reduce((s, c) => s + c.basePrice * c.quantity, 0);
   const cartCount = cart.reduce((s, c) => s + c.quantity, 0);
 
-  const sendOrder = async () => {
-    if (!online) {
-      toast.error('You are OFFLINE. Order NOT sent. Check your connection and try again.');
-      return;
-    }
-    if (!cart.length) return;
+  // One identity per order, made when the waiter starts it and kept through every retry, a lost answer and a move to the
+  // shop PC. (It used to be made again on every press of "Send Order", which could put the same order in twice.)
+  const orderKey = useRef<string>(newOrderKey());
 
+  const sendOrder = async () => {
+    if (!cart.length) return;
     setSending(true);
-    const idempotencyKey = `${tableId}-${user?.id ?? 'w'}-${Date.now()}`;
-    try {
-      await ordersApi.place({
+    const queued: QueuedOrder = {
+      key: orderKey.current,
+      label: table?.name ?? 'a table',
+      createdAt: new Date().toISOString(),
+      attempts: 0,
+      lastError: null,
+      body: {
         tableId: tableId!,
-        idempotencyKey,
         orderType: 'dine_in',
         customerName: customerName || undefined,
         customerMobile: customerMobile || undefined,
-        items: cart.map((c) => ({
-          menuItemId: c.menuItemId,
-          qty: c.quantity,
-          notes: c.notes,
-        })),
-      });
-      toast.success('Order sent to kitchen!');
+        items: cart.map((c) => ({ menuItemId: c.menuItemId, qty: c.quantity, notes: c.notes })),
+      },
+    };
+    try {
+      // saved on the phone FIRST, so it cannot be lost whatever happens next
+      await putOrder(queued);
+      const r = await sendOne(queued);
+      if (r.result === 'refused') {
+        toast.error(`Order NOT sent: ${r.message}`);
+        return; // the cart stays, so the waiter can fix it
+      }
+      if (r.result === 'sent') toast.success('Order sent to kitchen!');
+      else toast('Saved on this phone. It will be sent by itself – do NOT take this order again.', { icon: '⏳', duration: 6000 });
       setCart([]);
+      orderKey.current = newOrderKey();
       navigate('/waiter');
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to send order';
-      toast.error(`Order NOT sent: ${msg}. Please retry.`);
     } finally {
       setSending(false);
     }
@@ -129,7 +134,7 @@ export default function WaiterOrderPage() {
         </div>
         {!online && (
           <div className="mt-2 bg-red-100 text-red-700 text-xs text-center px-3 py-1 rounded-lg font-semibold">
-            ⚠️ OFFLINE — Order will NOT be sent until reconnected
+            ⚠️ OFFLINE — orders are saved on this phone and sent when the connection is back
           </div>
         )}
       </header>
@@ -226,7 +231,7 @@ export default function WaiterOrderPage() {
           </Button>
           {!online && (
             <p className="text-red-600 text-xs text-center mt-1 font-semibold">
-              You are offline — order will NOT be sent
+              You are offline — the order is saved on this phone and sent when the connection is back
             </p>
           )}
         </div>

@@ -391,3 +391,97 @@ When it cannot be sure, it asks a person rather than printing twice (a wasted ti
 ### 16.6 Also fixed in this stage (it belongs to stage B)
 
 After a **cloud restart** the first-run wizard / "change your PIN" screen would have come back for an admin who had already changed the default PIN, because the "PIN already changed" marker was not kept. It travels with the sealed PIN now, and the stage B restart test checks for it. (I found it by reading the code while building the PC side, not from a failing test.)
+
+---
+
+## 17. Stage D – automatic switch to the shop PC, automatic return, nothing lost, nothing doubled
+
+**In one line:** when the cloud stops answering, the shop's screens move to the shop PC by themselves; work goes on there; when the
+cloud is back and has everything, the screens move back by themselves. Nothing is lost, nothing is stored twice, and nothing that
+was changed on both sides is merged without the owner.
+
+### 17.1 What the staff see
+
+| Light / bar | Means |
+|---|---|
+| green **● Cloud** (corner) | normal |
+| amber **"Cloud is waking up… nothing is lost"** | the cloud holds the request open (a sleeping free plan waking up). The screen waits; it does not move yet |
+| amber **"The cloud is not answering"** + button **Use local server now** | no answer. After **15 seconds** (setting) waiter, POS and kitchen screens **move to the shop PC by themselves** |
+| orange **EMERGENCY MODE – local server** | working on the shop PC. Staff log in again with their **PIN** (works with no internet) |
+| orange "**Cloud is back. Handing over…**" then "**Going back in N s**" | the cloud answers again |
+| green **Back on cloud** | returned. Everything done on the PC is on the cloud |
+
+The screens go back only when **all three** are true: the cloud has answered for **60 seconds** (setting), the shop PC has handed over
+**everything** it did, and **no order is still waiting on the phone**. Admin screens show the bar and buttons but do not move by
+themselves (the owner may be setting up the PC).
+
+### 17.2 No order lost, none doubled
+
+- Every order gets its identity **once**, when the waiter starts it. (The waiter screen used to make a new one with the time on every
+  press of *Send Order* – that could have put the same order in twice. Fixed.)
+- *Send Order* saves the order **on the phone first** (IndexedDB), then sends it. No answer → **"Saved on this phone. It will be sent by
+  itself – do NOT take this order again."** and a banner with the number waiting. It is retried by itself.
+- When the screen moves to the shop PC, the waiting orders **travel with it** (in the address after `#`, which no server ever sees) and
+  are sent to the PC with **their original identity**.
+- The server stores one order per identity. The cloud also recognises the case "the cloud saved it, the answer was lost, the phone sent
+  it to the PC": it keeps **one** and tells the owner (the kitchen may have had two tickets).
+
+### 17.3 Numbers during an emergency
+
+Bills on the PC are `INV-L-…`, KOTs are **`KOT #L1, L2…`** (the cloud's stay `KOT #1, 2…`). They count on their own, so they can
+never clash.
+
+### 17.4 Handing back (the rules of section 6, now in code)
+
+| What the PC did | What the cloud does |
+|---|---|
+| new orders, KOTs, bills, payments | **added**. Same id = same record = stored once. Sending again changes nothing |
+| completed, voided, item cancelled, payment confirmed, kitchen "ready" | **one-way**: switched on, never off |
+| changed a finished bill's money | **refused** (bills are never changed; only a void passes) |
+| freed a table that still has an open order on the cloud | the **cloud's** state is kept; shown on **Conflicts** |
+| changed a price, the menu, staff or settings | **nothing changes on the cloud**. Shown on **Conflicts** with both versions: *Use the shop PC's version* / *Keep the cloud's version*. Meanwhile the PC goes back to the cloud's version |
+| added a menu item | stays on the PC; shown on **Conflicts** to add or leave out (never deleted) |
+
+The PC hands back **before** it copies anything from the cloud, so a change made on the PC is never overwritten before the cloud has
+seen it.
+
+### 17.5 New owner screens
+
+- **Shop PC → Emergency address**: where screens go. The shop PC reports its own address; the owner can type another.
+- **Conflicts**: both versions side by side, the differences highlighted, one button each.
+- **Free or paid?**: how often and how long the shop PC could not reach the cloud (7 and 30 days), with plain advice and links to the
+  current price pages (no prices quoted, they change).
+
+### 17.6 What the tests proved
+
+`apps/server/test/cloud-stage-d.test.js` (5, real processes: cloud + PostgreSQL, PC + SQLite, fake printer) and
+`apps/e2e/failover/failover.spec.ts` (4, real Chromium, the same three parts):
+
+| Check | Result |
+|---|---|
+| **The cloud is killed in the middle of "Send Order"**: the phone keeps the order, the screen moves to the shop PC **by itself**, the waiter logs in with the same PIN, the order is made there **once** with the phone's identity and printed as **KOT #L1** | PASSED |
+| The cloud comes back: the screen shows "Cloud is back", **returns by itself**, "Back on cloud"; the cloud has the order **once**, no conflicts, the kitchen got **one** ticket | PASSED |
+| A slow cold start (request held 9 s, longer than the 15 s rule's test value of 4 s): **"Cloud is waking up"**, the screen does **not** move, back to green | PASSED |
+| **Use local server now** moves the screen at once | PASSED |
+| Emergency on the PC with the cloud off: order, `KOT #L1`, `INV-L` bill and payment; when the cloud is back exactly **1 order, 1 KOT, 1 bill, 1 payment** in PostgreSQL; outage recorded | PASSED |
+| Same order on both sides (answer lost): kept **once**, owner told, the PC drops its copy | PASSED |
+| Price changed on the PC: cloud unchanged, conflict with both prices, PC back on the cloud's price; owner chooses the PC's price on the **Conflicts screen** → cloud and PC both follow | PASSED |
+| Table freed on the PC while the cloud has an open order: cloud keeps it, conflict, PC follows the cloud | PASSED |
+| A tampered copy of a finished bill does not change its money; a void passes; sending again changes nothing | PASSED |
+| "Free or paid?" shows the outage | PASSED |
+| Stages B (7) and C (11), unit tests (28), the whole browser suite on the PC (61 passed, 1 skipped) and as the cloud (40 passed, 22 skipped) | PASSED |
+
+### 17.7 NOT tested / known limits (said plainly)
+
+- **The real move from https (Render) to the shop PC's http address on a real phone and Wi-Fi.** The tests run on one machine over plain
+  http. Browsers allow this move by the rules of the web, but it has not been tried on a real phone.
+- **Opening a screen while the cloud is already down.** A small service worker keeps the screens in the phone after the first visit, so a
+  screen should still open and then move. This only works over https (the real cloud) and is **not exercised by the tests**.
+- **Phones on mobile data** cannot reach the shop PC. **A brand-new phone** that never opened the cloud screen must use the PC address. If the
+  shop PC is off too, there is no ordering.
+- **Staff log in again on the PC** (the cloud and the PC have different login secrets). The waiting orders are kept until they do.
+- Only the **waiter's** orders are kept on the phone. A bill or payment pressed on the cloud while it dies gets the plain "NOT saved"
+  message and must be done again on the PC.
+- A **PIN changed on the PC** during an emergency is not carried to the cloud (it shows as a staff conflict without the PIN).
+- **Real Render wake-up times**, real Neon, and how often the free plans really sleep: stage E.
+- **Two shop PCs** paired with one cloud at the same time: not tested.

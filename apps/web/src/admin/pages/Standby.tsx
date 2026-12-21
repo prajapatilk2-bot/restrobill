@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { setupApi, standby, type StandbyDevice } from '../../lib/api';
+import { setupApi, standby, failoverApi, type StandbyDevice } from '../../lib/api';
 import { Button, Modal, Spinner } from '../../components';
 
 const ago = (iso: string | null): string => {
@@ -65,6 +65,8 @@ function CloudFace() {
           </>
         )}
       </section>
+
+      <EmergencyAddress />
 
       <section className="bg-white border rounded-xl p-5 space-y-3">
         <h2 className="font-semibold text-lg">Pair a shop PC</h2>
@@ -202,5 +204,31 @@ function PcFace() {
         </div>
       </Modal>
     </div>
+  );
+}
+
+/** Where the shop's screens go when the cloud cannot be reached. The shop PC reports its own; the owner may type another. */
+function EmergencyAddress() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['failover-settings'], queryFn: failoverApi.settings });
+  const [val, setVal] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: (u: string) => failoverApi.setLocalUrl(u),
+    onSuccess: (d) => { qc.setQueryData(['failover-settings'], d); setVal(null); toast.success('Saved. Screens pick it up within a minute.'); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  if (!q.data) return null;
+  const shown = val ?? q.data.localUrl ?? '';
+  return (
+    <section className="bg-white border rounded-xl p-5 space-y-2" data-testid="emergency-address">
+      <h2 className="font-semibold text-lg">Emergency address</h2>
+      <p className="text-sm text-gray-600">When the cloud does not answer for 15 seconds, the shop's screens move here by themselves. Only phones on the shop's Wi-Fi can reach it.</p>
+      <div className="text-sm">The shop PC says it can be reached at: <b data-testid="reported-url">{q.data.reportedUrl ?? 'not known yet'}</b></div>
+      <div className="flex gap-2">
+        <input className="flex-1 border rounded-lg px-3 py-2" placeholder={q.data.reportedUrl ?? 'http://192.168.1.20:3000'} value={shown} onChange={(e) => setVal(e.target.value)} data-testid="local-url" />
+        <Button variant="secondary" onClick={() => save.mutate(shown)} loading={save.isPending}>Save</Button>
+      </div>
+      <div className="text-xs text-gray-500">Leave it empty to use the address the shop PC reports.</div>
+    </section>
   );
 }

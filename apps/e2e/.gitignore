@@ -3,3 +3,4 @@ report
 test-results
 support/server.log
 support/.last-data-dir
+test-results-failover

@@ -47,6 +47,7 @@ jobs:
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_restore"
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_stageb"
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_stagec"
+          psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_staged"
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -81,3 +82,11 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://rb@127.0.0.1:5432/rb_stagec
         run: pnpm --filter @restrobill/server exec node --test --test-concurrency=1 test/cloud-stage-c.test.js
+
+      # Stage D: the cloud goes away, the shop PC takes orders (L numbers), and when the cloud is back everything is handed
+      # over once: duplicates kept once, a changed price or a freed table shown to the owner instead of merged silently.
+      - name: Run the emergency hand-back tests (stage D)
+        timeout-minutes: 15
+        env:
+          TEST_DATABASE_URL: postgres://rb@127.0.0.1:5432/rb_staged
+        run: pnpm --filter @restrobill/server exec node --test --test-concurrency=1 test/cloud-stage-d.test.js

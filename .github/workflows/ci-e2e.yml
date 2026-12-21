@@ -152,3 +152,62 @@ jobs:
             apps/e2e/report
             apps/e2e/test-results
           if-no-files-found: ignore
+
+  # Stage D in a real browser: the cloud is killed in the middle of "Send Order", the waiter's screen moves to the shop PC by
+  # itself, the order is made once and printed with an L number, and the screen comes back when the cloud does. The cloud,
+  # the shop PC and a fake printer are started by the test. One machine, plain http: no real phone, Wi-Fi, https or Render.
+  browser-failover:
+    name: Browser tests - emergency switch to the shop PC and back (real PostgreSQL)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rb
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: rb_failover
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rb"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PNPM_NO_RELEASE_AGE_POLICY: "true"
+      TEST_DATABASE_URL: postgres://rb@127.0.0.1:5432/rb_failover
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install pnpm
+        run: npm install -g pnpm@10.28.0
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared, server and web
+        run: |
+          pnpm --filter @restrobill/shared build
+          pnpm --filter @restrobill/server build
+          pnpm --filter @restrobill/web build
+
+      - name: Install the browser
+        run: pnpm --filter @restrobill/e2e exec playwright install --with-deps chromium
+
+      - name: Failover browser tests (cloud + shop PC + fake printer)
+        run: pnpm --filter @restrobill/e2e exec playwright test -c failover.config.ts
+
+      - name: Keep the test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-failover
+          path: apps/e2e/test-results-failover
+          if-no-files-found: ignore

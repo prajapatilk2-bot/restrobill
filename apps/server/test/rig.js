@@ -51,6 +51,8 @@ class Node {
   constructor(opts = {}) {
     this.dataDir = opts.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'rb-node-'));
     this.extraEnv = opts.env ?? {};
+    // like a real server, the login secret stays the same across restarts (otherwise every login would be thrown away)
+    this.jwtSecret = crypto.randomBytes(32).toString('hex');
     this.proc = null;
     this.log = [];
   }
@@ -67,7 +69,7 @@ class Node {
         ...env,
         DATA_DIR: this.dataDir,
         PORT: String(this.port),
-        JWT_SECRET: crypto.randomBytes(32).toString('hex'),
+        JWT_SECRET: this.jwtSecret,
         NODE_ENV: 'test',
         PRINT_RETRY_MS: '1000',
         ...this.baseEnv(),

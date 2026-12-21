@@ -329,6 +329,22 @@ export const standby = {
   agentSummary: () => get<AgentSummary>('/agent/summary'),
 };
 
+// ─── Emergency: conflicts, the shop PC address, outage numbers ────────────────
+
+export interface Conflict {
+  id: string; entityType: string; entityId: string; kind: 'edit' | 'table' | 'differs' | 'duplicate'; summary: string; status: string;
+  cloudDoc: Record<string, unknown> | null; pcDoc: Record<string, unknown> | null; createdAt: string; resolvedAt: string | null;
+}
+export interface OutageStats { count: number; totalSeconds: number; longestSeconds: number; since: string }
+export const failoverApi = {
+  conflicts: (all = false) => get<Conflict[]>(`/conflicts${all ? '?all=1' : ''}`),
+  conflictCount: () => get<{ open: number }>('/conflicts/count'),
+  resolve: (id: string, choice: 'pc' | 'cloud') => post<{ ok: true }>(`/conflicts/${id}/resolve`, { choice }),
+  settings: () => get<{ localUrl: string | null; reportedUrl: string | null }>('/failover/settings'),
+  setLocalUrl: (localUrl: string) => post<{ localUrl: string | null; reportedUrl: string | null }>('/failover/settings', { localUrl }),
+  stats: () => get<{ last7: OutageStats; last30: OutageStats }>('/failover/stats'),
+};
+
 // ─── Formatting helpers (paise → display) ─────────────────────────────────────
 
 export function rupeesDisplay(paise: number): string {
