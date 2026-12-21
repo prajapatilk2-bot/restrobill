@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { kotLabel } from '@restrobill/shared';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -28,7 +29,7 @@ function KotCard({ k, onReady, busy }: { k: KotTicket; onReady: () => void; busy
     >
       <div className="flex items-start justify-between">
         <div>
-          <div className="text-2xl font-extrabold">KOT #{k.kotNumber}</div>
+          <div className="text-2xl font-extrabold">KOT #{kotLabel(k)}</div>
           <div className="text-lg font-semibold">{k.tableName ?? 'TAKEAWAY'}</div>
         </div>
         <div className="text-right text-sm text-gray-500">

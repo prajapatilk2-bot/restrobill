@@ -94,7 +94,7 @@ function pkOf(db: Db, table: string): string[] {
  *   upsert  - only the columns the document carries are changed; every other column keeps what this PC has
  *             (used by the standby PC, whose rows hold things the cloud document does not, like pin_changed_at)
  */
-export type WriteMode = 'replace' | 'upsert';
+export type WriteMode = 'replace' | 'upsert' | 'ignore';
 
 function writeRow(db: Db, table: string, row: Doc, mode: WriteMode = 'replace'): void {
   const cols = columnsOf(db, table);
@@ -108,6 +108,11 @@ function writeRow(db: Db, table: string, row: Doc, mode: WriteMode = 'replace'):
     return v as string | number;
   });
   const marks = keys.map(() => '?').join(',');
+  if (mode === 'ignore') {
+    // only add the row if nobody has it yet; never change a row that exists
+    db.prepare(`INSERT OR IGNORE INTO ${table} (${keys.join(',')}) VALUES (${marks})`).run(...values);
+    return;
+  }
   if (mode === 'replace') {
     db.prepare(`INSERT OR REPLACE INTO ${table} (${keys.join(',')}) VALUES (${marks})`).run(...values);
     return;
@@ -170,4 +175,9 @@ export function deleteDoc(db: Db, type: string, id: string, specs: Record<string
     db.prepare(`DELETE FROM ${n.table} WHERE ${n.fk} = ?`).run(id);
   }
   db.prepare(`DELETE FROM ${spec.table} WHERE ${spec.idColumn} = ?`).run(id);
+}
+
+/** Adds one row only if it is not there yet (used when merging the two sides' records). */
+export function insertIfMissing(db: Db, table: string, row: Doc): void {
+  writeRow(db, table, row, 'ignore');
 }

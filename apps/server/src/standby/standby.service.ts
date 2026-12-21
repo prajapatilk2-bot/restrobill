@@ -6,6 +6,8 @@ import { applyDoc, deleteDoc, resetColumnCache } from '../cloud/apply-doc';
 import { OWNED_TABLES } from '../cloud/rebuild.service';
 import { openPinHash, unusablePinHash, PinVaultError } from '../cloud/pin-vault';
 import { isCloud } from '../cloud/role';
+import { DOC_BUILDERS } from '../modules/sync/sync-entities';
+import * as os from 'os';
 
 interface FeedChange { type: string; id: string; seq: number; deleted: boolean; changedAt: string; doc: Record<string, unknown> | null }
 interface FeedPins { version: number; items: { userId: string; sealed: string; pinChangedAt: string | null }[] }
@@ -34,6 +36,10 @@ export interface StandbyStatus {
   behind: number | null;
   catchingUp: boolean;
   pinsLoaded: boolean;
+  /** changes made on this PC that the cloud has not confirmed yet */
+  pendingUpload: number;
+  /** since when this PC has not been able to reach the cloud (null = it can) */
+  downSince: string | null;
 }
 
 /**
@@ -108,12 +114,19 @@ export class StandbyService implements OnModuleInit, OnModuleDestroy {
     let next = parseInt(process.env.STANDBY_POLL_MS ?? '10000', 10) || 10_000;
     try {
       if (this.isPaired() && !this.isPaused()) {
+        // Hand back what was done here FIRST. Copying first could overwrite a change made on this PC before the cloud
+        // has seen it, and it would be lost without anyone noticing.
+        await this.uploadPending();
         await this.pullOnce();
+        this.cloudBack();
+        await this.helloIfDue();
         this.failures = 0;
       }
     } catch (e) {
       this.failures += 1;
-      next = Math.min(60_000, next * 2 ** Math.min(this.failures, 3));
+      if (this.isPaired() && !this.cfg('down_since')) this.setCfg('down_since', new Date().toISOString());
+      // keep asking often enough that the return to the cloud is noticed quickly
+      next = Math.min(parseInt(process.env.STANDBY_MAX_BACKOFF_MS ?? '15000', 10) || 15_000, next * 2 ** Math.min(this.failures, 3));
     }
     this.schedule(next);
   }
@@ -135,6 +148,8 @@ export class StandbyService implements OnModuleInit, OnModuleDestroy {
       behind: head === null ? null : Math.max(0, parseInt(head, 10) - after),
       catchingUp: this.catchingUp,
       pinsLoaded: this.cfg('pins_version') !== null,
+      pendingUpload: this.pendingUploadCount(),
+      downSince: this.cfg('down_since'),
     };
   }
 
@@ -147,8 +162,8 @@ export class StandbyService implements OnModuleInit, OnModuleDestroy {
     const pepper = String(input.pepper ?? '').trim();
     if (pepper.length < 16) throw new BadRequestException('The secret (PIN_PEPPER) is at least 16 characters. Type the same one you gave the cloud.');
 
-    const oldSync = this.db.raw.prepare('SELECT paired FROM sync_flags WHERE id=1').get() as { paired: number } | undefined;
-    if (oldSync?.paired === 1) {
+    const oldSync = this.db.raw.prepare("SELECT 1 FROM device_config WHERE key='cloud_device_token'").get();
+    if (oldSync) {
       throw new ConflictException('This PC is linked to the older owner-report cloud. Unlink it first (Admin, Cloud Sync), then pair it as the standby copy.');
     }
 
@@ -187,7 +202,11 @@ export class StandbyService implements OnModuleInit, OnModuleDestroy {
     this.setCfg('label', input.label || 'Shop PC');
     this.setCfg('paired_at', new Date().toISOString());
     this.setCfg('after', '0');
-    this.delCfg('pins_version', 'last_error', 'last_ok', 'head', 'paused');
+    this.delCfg('pins_version', 'last_error', 'last_ok', 'head', 'paused', 'down_since');
+    // From now on every change made ON this PC is recorded, so what is done here during an emergency can be handed back
+    // to the cloud. Changes copied FROM the cloud are marked as such and never sent back.
+    this.db.raw.prepare('DELETE FROM sync_outbox').run();
+    this.db.raw.prepare('UPDATE sync_flags SET paired=1, applying_cloud=0 WHERE id=1').run();
     this.logger.log(`Paired with the cloud at ${url}. Copying the restaurant now.`);
 
     void this.pullOnce().catch(() => undefined); // do not make the owner wait for the first copy
@@ -195,7 +214,11 @@ export class StandbyService implements OnModuleInit, OnModuleDestroy {
   }
 
   unpair(): StandbyStatus {
-    this.delCfg('url', 'token', 'device_ref', 'pepper', 'label', 'paired_at', 'after', 'pins_version', 'last_error', 'last_ok', 'head', 'paused');
+    const waiting = this.pendingUploadCount();
+    if (waiting > 0) this.logger.warn(`Unpairing with ${waiting} change(s) not handed to the cloud yet. They stay on this PC only.`);
+    this.db.raw.prepare('UPDATE sync_flags SET paired=0 WHERE id=1').run();
+    this.db.raw.prepare('DELETE FROM sync_outbox').run();
+    this.delCfg('down_since', 'url', 'token', 'device_ref', 'pepper', 'label', 'paired_at', 'after', 'pins_version', 'last_error', 'last_ok', 'head', 'paused');
     this.logger.log('Standby pairing removed. This PC keeps the data it has.');
     return this.status();
   }
@@ -297,6 +320,120 @@ export class StandbyService implements OnModuleInit, OnModuleDestroy {
       }
       upd.run(hash, p.pinChangedAt, p.userId);
     }
+  }
+
+  // ─── handing back what was done on this PC ────────────────────────────────
+
+  pendingUploadCount(): number {
+    const r = this.db.raw
+      .prepare("SELECT COUNT(DISTINCT entity || ':' || entity_id) c FROM sync_outbox WHERE status='pending' AND origin=0")
+      .get() as { c: number };
+    return r.c;
+  }
+
+  /**
+   * Sends every change made on this PC to the cloud. Kept until the cloud answers 200 - which it does only after
+   * PostgreSQL has them - and only then forgotten. Safe to send twice: the cloud stores the same record once.
+   */
+  async uploadPending(): Promise<{ sent: number; conflicts: number }> {
+    const link = this.link();
+    if (!link) return { sent: 0, conflicts: 0 };
+    // what was copied FROM the cloud is never sent back
+    this.db.raw.prepare("DELETE FROM sync_outbox WHERE origin=1").run();
+    let sent = 0; let conflicts = 0;
+    for (let page = 0; page < 50; page++) {
+      const rows = this.db.raw
+        .prepare("SELECT seq, entity, entity_id, op, changed_at FROM sync_outbox WHERE status='pending' AND origin=0 ORDER BY seq LIMIT 500")
+        .all() as { seq: number; entity: string; entity_id: string; op: 'upsert' | 'delete'; changed_at: string }[];
+      if (rows.length === 0) break;
+      const latest = new Map<string, (typeof rows)[number]>();
+      for (const r of rows) latest.set(`${r.entity}:${r.entity_id}`, r);
+      const docs = [...latest.values()].map((r) => {
+        const build = (DOC_BUILDERS as Record<string, ((db: unknown, id: string) => Record<string, unknown> | null) | undefined>)[r.entity];
+        const doc = build ? build(this.db.raw, r.entity_id) : null;
+        return { type: r.entity, id: r.entity_id, op: (r.op === 'delete' || !doc ? 'delete' : 'upsert') as 'upsert' | 'delete', changedAt: r.changed_at, doc };
+      });
+      const res = (await this.fetchJson(`${link.url}/api/standby/upload`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${link.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ docs }),
+      })) as { applied: number; conflicts: number; refresh: { type: string; id: string; doc: Record<string, unknown> | null }[] };
+
+      const first = rows[0].seq; const last = rows[rows.length - 1].seq;
+      this.db.raw.prepare("UPDATE sync_outbox SET status='sent', sent_at=? WHERE status='pending' AND origin=0 AND seq BETWEEN ? AND ?")
+        .run(new Date().toISOString(), first, last);
+      this.applyRefresh(res.refresh ?? []);
+      sent += docs.length; conflicts += res.conflicts ?? 0;
+    }
+    if (sent) this.logger.log(`Handed ${sent} change(s) made on this PC to the cloud${conflicts ? ` (${conflicts} for the owner to check)` : ''}.`);
+    this.db.raw.prepare("DELETE FROM sync_outbox WHERE status='sent' AND sent_at < ?").run(new Date(Date.now() - 86400_000).toISOString());
+    return { sent, conflicts };
+  }
+
+  /** The cloud's version wins until the owner decides (their choice then comes back through the normal copy). */
+  private applyRefresh(items: { type: string; id: string; doc: Record<string, unknown> | null }[]): void {
+    if (items.length === 0) return;
+    const raw = this.db.raw;
+    raw.pragma('foreign_keys = OFF');
+    try {
+      this.db.transaction(() => {
+        raw.prepare('UPDATE sync_flags SET applying_cloud=1 WHERE id=1').run();
+        try {
+          for (const r of items) {
+            if (!r.doc) { deleteDoc(raw, r.type, r.id); continue; }
+            this.applyOne({ type: r.type, id: r.id, seq: 0, deleted: false, changedAt: '', doc: r.doc });
+          }
+        } finally {
+          raw.prepare('UPDATE sync_flags SET applying_cloud=0 WHERE id=1').run();
+        }
+      });
+    } finally {
+      raw.pragma('foreign_keys = ON');
+    }
+    if (items.some((i) => i.type === 'settings')) this.settings.invalidate();
+  }
+
+  // ─── outages and the address screens move to ───────────────────────────────
+
+  /** The cloud answered again: note how long it was out of reach (for the owner's "Free or paid?" page). */
+  private cloudBack(): void {
+    const since = this.cfg('down_since');
+    if (!since) return;
+    const ended = new Date().toISOString();
+    const seconds = Math.round((Date.parse(ended) - Date.parse(since)) / 1000);
+    const list = JSON.parse(this.cfg('episodes') ?? '[]') as { startedAt: string; endedAt: string; seconds: number }[];
+    list.push({ startedAt: since, endedAt: ended, seconds });
+    this.setCfg('episodes', JSON.stringify(list.slice(-100)));
+    this.delCfg('down_since');
+    this.lastHello = 0; // report it now
+    this.logger.log(`The cloud can be reached again (it was out of reach for ${seconds} s).`);
+  }
+
+  private lastHello = 0;
+
+  private async helloIfDue(): Promise<void> {
+    if (Date.now() - this.lastHello < 60_000) return;
+    const link = this.link();
+    if (!link) return;
+    const episodes = JSON.parse(this.cfg('episodes') ?? '[]');
+    await this.fetchJson(`${link.url}/api/standby/hello`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${link.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ localUrl: this.localUrl(), episodes }),
+    });
+    this.delCfg('episodes');
+    this.lastHello = Date.now();
+  }
+
+  /** How the shop's own screens can reach this PC (the owner can type a different one on the cloud). */
+  localUrl(): string {
+    if (process.env.STANDBY_LOCAL_URL) return process.env.STANDBY_LOCAL_URL;
+    let ip = '127.0.0.1';
+    for (const list of Object.values(os.networkInterfaces())) {
+      for (const i of list ?? []) if (i.family === 'IPv4' && !i.internal) { ip = i.address; break; }
+      if (ip !== '127.0.0.1') break;
+    }
+    return `http://${ip}:${process.env.PORT ?? '3000'}`;
   }
 
   // ─── helpers ───────────────────────────────────────────────────────────────

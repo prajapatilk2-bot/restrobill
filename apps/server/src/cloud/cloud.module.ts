@@ -7,6 +7,8 @@ import { AuthModule } from '../modules/auth/auth.module';
 import { AgentQueueService } from './agent-queue.service';
 import { AgentController } from './agent.controller';
 import { StandbyController } from './standby.controller';
+import { FailoverController } from './failover.controller';
+import { UploadService } from './upload.service';
 import { DeviceGuard } from './device.guard';
 import { SafeStoreService } from './safe-store';
 import { CloudFlushService } from './flush.service';
@@ -22,10 +24,11 @@ import { readCloudConfig } from './role';
 @Global()
 @Module({
   imports: [DatabaseModule, EventsModule, WhatsappModule, AuthModule],
-  controllers: [StandbyController, AgentController],
+  controllers: [StandbyController, AgentController, FailoverController],
   providers: [
     AgentQueueService,
     DeviceGuard,
+    UploadService,
     { provide: SafeStoreService, useFactory: (): SafeStoreService => new SafeStoreService(readCloudConfig()) },
     CloudFlushService,
     CloudRebuildService,

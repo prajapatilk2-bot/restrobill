@@ -58,7 +58,8 @@ class Node {
   baseEnv() { return {}; }
 
   async start() {
-    this.port = await freePort();
+    // a restarted server keeps its address (the shop PC was paired with that address)
+    this.port = this.port ?? (await freePort());
     const env = { ...process.env };
     for (const k of ['RESTROBILL_ROLE', 'DATABASE_URL', 'RESTAURANT_ID', 'PIN_PEPPER', 'BILL_SERIES']) delete env[k];
     this.proc = spawn(process.execPath, [SERVER], {

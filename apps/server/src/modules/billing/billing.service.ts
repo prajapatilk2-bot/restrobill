@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { DatabaseService } from '../../database/database.service';
-import { readCloudConfig } from '../../cloud/role';
+import { billSeries as billSeriesOf } from '../../cloud/series';
 import { EventsService } from '../events/events.service';
 import { SettingsService } from '../settings/settings.service';
 import { PrintingService } from '../printing/printing.service';
@@ -482,15 +482,8 @@ export class BillingService {
 
   // ─── Invoice number sequencing ────────────────────────────────────────────
 
-  /**
-   * 'C' on the cloud, 'L' on a PC that is the cloud's standby copy, nothing on a PC that works alone (so its numbering
-   * carries on exactly as before). BILL_SERIES overrides.
-   */
   private billSeries(): string {
-    const configured = readCloudConfig().billSeries;
-    if (configured) return configured;
-    const paired = this.db.raw.prepare("SELECT 1 FROM device_config WHERE key='standby_token'").get();
-    return paired ? 'L' : '';
+    return billSeriesOf(this.db);
   }
 
   private nextBillNumber(now: string): string {

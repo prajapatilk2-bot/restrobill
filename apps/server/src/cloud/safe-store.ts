@@ -157,6 +157,38 @@ export class SafeStoreService implements OnModuleDestroy {
          last_seen_at  TIMESTAMPTZ,
          last_after    BIGINT NOT NULL DEFAULT 0
        )`,
+      // Things that differ after an emergency are never merged silently: both versions are kept here for the owner to choose.
+      `CREATE TABLE IF NOT EXISTS standby_conflicts (
+         id            UUID PRIMARY KEY,
+         restaurant_id UUID NOT NULL,
+         device_id     UUID,
+         entity_type   TEXT NOT NULL,
+         entity_id     TEXT NOT NULL,
+         kind          TEXT NOT NULL,
+         summary       TEXT NOT NULL,
+         cloud_doc     JSONB,
+         pc_doc        JSONB,
+         status        TEXT NOT NULL DEFAULT 'open',
+         created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+         resolved_at   TIMESTAMPTZ
+       )`,
+      // When the shop PC could not reach the cloud, and for how long (for the "Free or paid?" page).
+      `CREATE TABLE IF NOT EXISTS standby_episodes (
+         id            UUID PRIMARY KEY,
+         restaurant_id UUID NOT NULL,
+         device_id     UUID NOT NULL,
+         started_at    TIMESTAMPTZ NOT NULL,
+         ended_at      TIMESTAMPTZ NOT NULL,
+         seconds       INT NOT NULL,
+         UNIQUE (restaurant_id, device_id, started_at)
+       )`,
+      // Small cloud-wide settings (for example the shop PC's address that screens move to in an emergency).
+      `CREATE TABLE IF NOT EXISTS cloud_kv (
+         restaurant_id UUID NOT NULL,
+         key           TEXT NOT NULL,
+         value         TEXT NOT NULL,
+         PRIMARY KEY (restaurant_id, key)
+       )`,
       // A cloud-written row has no billing PC behind it, so device_ref - added
       // by the apps/cloud migrations, absent on a database this method created -
       // must be allowed to be empty. Guarded by the catalog so that it is not an
@@ -451,6 +483,99 @@ export class SafeStoreService implements OnModuleDestroy {
       [this.config.restaurantId],
     );
     return Number(r.rows[0]?.v ?? 0);
+  }
+
+  // ─── Conflicts, outages, small settings ────────────────────────────────────
+
+  async addConflicts(deviceId: string, rows: {
+    entityType: string; entityId: string; kind: string; summary: string;
+    cloudDoc: Record<string, unknown> | null; pcDoc: Record<string, unknown> | null;
+  }[]): Promise<number> {
+    let n = 0;
+    for (const r of rows) {
+      // a PC that sends the same batch again must not make the same conflict twice
+      const same = await this.getPool().query(
+        `SELECT 1 FROM standby_conflicts
+          WHERE restaurant_id=$1 AND entity_type=$2 AND entity_id=$3 AND kind=$4 AND status='open' AND pc_doc IS NOT DISTINCT FROM $5::jsonb`,
+        [this.config.restaurantId, r.entityType, r.entityId, r.kind, r.pcDoc === null ? null : JSON.stringify(r.pcDoc)],
+      );
+      if (same.rowCount) continue;
+      await this.getPool().query(
+        `INSERT INTO standby_conflicts (id, restaurant_id, device_id, entity_type, entity_id, kind, summary, cloud_doc, pc_doc)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [crypto.randomUUID(), this.config.restaurantId, deviceId, r.entityType, r.entityId, r.kind, r.summary,
+          r.cloudDoc === null ? null : JSON.stringify(r.cloudDoc), r.pcDoc === null ? null : JSON.stringify(r.pcDoc)],
+      );
+      n += 1;
+    }
+    return n;
+  }
+
+  async listConflicts(status: 'open' | 'all'): Promise<{
+    id: string; entityType: string; entityId: string; kind: string; summary: string; status: string;
+    cloudDoc: unknown; pcDoc: unknown; createdAt: string; resolvedAt: string | null;
+  }[]> {
+    const r = await this.getPool().query(
+      `SELECT * FROM standby_conflicts WHERE restaurant_id=$1 ${status === 'open' ? "AND status='open'" : ''} ORDER BY created_at DESC LIMIT 200`,
+      [this.config.restaurantId],
+    );
+    return r.rows.map((x) => ({
+      id: x.id, entityType: x.entity_type, entityId: x.entity_id, kind: x.kind, summary: x.summary, status: x.status,
+      cloudDoc: x.cloud_doc, pcDoc: x.pc_doc, createdAt: new Date(x.created_at).toISOString(),
+      resolvedAt: x.resolved_at ? new Date(x.resolved_at).toISOString() : null,
+    }));
+  }
+
+  async getConflict(id: string): Promise<{ id: string; entityType: string; entityId: string; status: string; pcDoc: Record<string, unknown> | null } | null> {
+    const r = await this.getPool().query(`SELECT id, entity_type, entity_id, status, pc_doc FROM standby_conflicts WHERE id=$1 AND restaurant_id=$2`, [id, this.config.restaurantId]);
+    const x = r.rows[0];
+    return x ? { id: x.id, entityType: x.entity_type, entityId: x.entity_id, status: x.status, pcDoc: x.pc_doc } : null;
+  }
+
+  async resolveConflict(id: string, status: 'used_pc' | 'kept_cloud' | 'dismissed'): Promise<void> {
+    await this.getPool().query(
+      `UPDATE standby_conflicts SET status=$3, resolved_at=now() WHERE id=$1 AND restaurant_id=$2 AND status='open'`,
+      [id, this.config.restaurantId, status],
+    );
+  }
+
+  async openConflictCount(): Promise<number> {
+    const r = await this.getPool().query<{ n: string }>(`SELECT count(*)::text n FROM standby_conflicts WHERE restaurant_id=$1 AND status='open'`, [this.config.restaurantId]);
+    return Number(r.rows[0].n);
+  }
+
+  async addEpisodes(deviceId: string, eps: { startedAt: string; endedAt: string; seconds: number }[]): Promise<void> {
+    for (const e of eps) {
+      await this.getPool().query(
+        `INSERT INTO standby_episodes (id, restaurant_id, device_id, started_at, ended_at, seconds)
+         VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (restaurant_id, device_id, started_at) DO NOTHING`,
+        [crypto.randomUUID(), this.config.restaurantId, deviceId, e.startedAt, e.endedAt, Math.max(0, Math.round(e.seconds))],
+      );
+    }
+  }
+
+  async episodeStats(days: number): Promise<{ count: number; totalSeconds: number; longestSeconds: number; since: string }> {
+    const r = await this.getPool().query<{ n: string; total: string | null; longest: string | null }>(
+      `SELECT count(*)::text n, sum(seconds)::text total, max(seconds)::text longest FROM standby_episodes
+        WHERE restaurant_id=$1 AND started_at > now() - ($2 || ' days')::interval`,
+      [this.config.restaurantId, String(days)],
+    );
+    return {
+      count: Number(r.rows[0].n), totalSeconds: Number(r.rows[0].total ?? 0), longestSeconds: Number(r.rows[0].longest ?? 0),
+      since: new Date(Date.now() - days * 86400_000).toISOString(),
+    };
+  }
+
+  async kvGet(key: string): Promise<string | null> {
+    const r = await this.getPool().query<{ value: string }>(`SELECT value FROM cloud_kv WHERE restaurant_id=$1 AND key=$2`, [this.config.restaurantId, key]);
+    return r.rows[0]?.value ?? null;
+  }
+
+  async kvSet(key: string, value: string): Promise<void> {
+    await this.getPool().query(
+      `INSERT INTO cloud_kv (restaurant_id, key, value) VALUES ($1,$2,$3) ON CONFLICT (restaurant_id, key) DO UPDATE SET value=EXCLUDED.value`,
+      [this.config.restaurantId, key, value],
+    );
   }
 
   /** How many live documents the safe store holds (for Doctor and tests). */

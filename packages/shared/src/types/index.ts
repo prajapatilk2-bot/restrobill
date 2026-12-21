@@ -185,6 +185,8 @@ export interface KotTicket {
   tableName: string | null;
   waiterName: string;
   kotNumber: number;
+  /** 'L' on a paired standby PC, so its numbers can never look like the cloud's. Empty everywhere else. */
+  kotSeries?: string;
   isCancel: boolean;
   isReprint: boolean;
   printedAt: string | null;
@@ -353,4 +355,9 @@ export interface SystemStatus {
   whatsapp: { level: StatusLevel; detail: string };
   internet: { level: StatusLevel; detail: string };
   checkedAt: string;
+}
+
+/** How a KOT number is shown: `12` on the cloud or a PC that works alone, `L3` on a paired standby PC. */
+export function kotLabel(k: { kotNumber: number; kotSeries?: string | null }): string {
+  return `${k.kotSeries ?? ''}${k.kotNumber}`;
 }

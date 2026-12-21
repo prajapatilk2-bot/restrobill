@@ -1,3 +1,4 @@
+import { kotSeries } from '../../cloud/series';
 import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { DatabaseService } from '../../database/database.service';
@@ -34,7 +35,7 @@ export function takeNextKotNumber(
 
 interface KotRow {
   id: string; order_id: string; table_id: string | null; table_name: string | null;
-  waiter_name: string; kot_number: number; is_cancel: number; is_reprint: number;
+  waiter_name: string; kot_number: number; kot_series: string; is_cancel: number; is_reprint: number;
   printed_at: string | null; ready_at: string | null; created_at: string; device_id: string;
 }
 interface KotItemRow {
@@ -104,12 +105,12 @@ export class KotService implements OnModuleInit {
       kotNumber = this.nextDailyKotNumber(now);
       this.db.raw
         .prepare(
-          `INSERT INTO kots(id,order_id,table_id,table_name,waiter_name,kot_number,is_cancel,is_reprint,created_at,device_id)
-           VALUES(?,?,?,?,?,?,?,0,?,?)`,
+          `INSERT INTO kots(id,order_id,table_id,table_name,waiter_name,kot_number,kot_series,is_cancel,is_reprint,created_at,device_id)
+           VALUES(?,?,?,?,?,?,?,?,0,?,?)`,
         )
         .run(
           kotId, orderId, orderRow.table_id, tableRow?.name ?? null,
-          waiterRow?.name ?? 'Unknown', kotNumber, isCancel ? 1 : 0, now, this.db.deviceId,
+          waiterRow?.name ?? 'Unknown', kotNumber, kotSeries(this.db), isCancel ? 1 : 0, now, this.db.deviceId,
         );
 
       for (const itemId of itemIds) {
@@ -149,7 +150,8 @@ export class KotService implements OnModuleInit {
    * Called inside the KOT transaction; SQLite runs one writer at a time, so two KOTs never share a number.
    */
   private nextDailyKotNumber(nowIso: string): number {
-    return takeNextKotNumber(this.db.raw, kotDayKey(nowIso, this.settings.get().timezone));
+    // each series counts on its own, so the standby PC's numbers start again from 1 as "L1"
+    return takeNextKotNumber(this.db.raw, `${kotSeries(this.db)}${kotDayKey(nowIso, this.settings.get().timezone)}`);
   }
 
   async reprintKot(kotId: string): Promise<void> {
@@ -244,7 +246,7 @@ export class KotService implements OnModuleInit {
     return {
       id: row.id, orderId: row.order_id, tableId: row.table_id,
       tableName: row.table_name, waiterName: row.waiter_name,
-      kotNumber: row.kot_number, isCancel: Boolean(row.is_cancel),
+      kotNumber: row.kot_number, kotSeries: row.kot_series || undefined, isCancel: Boolean(row.is_cancel),
       isReprint: Boolean(row.is_reprint), printedAt: row.printed_at, readyAt: row.ready_at,
       createdAt: row.created_at, items,
     };

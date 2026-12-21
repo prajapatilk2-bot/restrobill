@@ -135,6 +135,9 @@ export class SyncService implements OnApplicationBootstrap, OnApplicationShutdow
   }
 
   async pair(cloudUrlRaw: string, code: string): Promise<SyncStatus> {
+    if (this.getCfg('standby_token')) {
+      throw new ConflictException('This PC is the standby copy of your cloud (Admin, Shop PC). The older owner-report link cannot be used at the same time.');
+    }
     // A PC the cloud has switched off (blocked) may be linked again with a new code; everything is re-sent.
     if (this.isPaired() && !this.getCfg('sync_blocked')) throw new ConflictException('This PC is already linked to a cloud. Unlink it first.');
     const cloudUrl = SyncService.normalizeCloudUrl(cloudUrlRaw);
@@ -181,6 +184,8 @@ export class SyncService implements OnApplicationBootstrap, OnApplicationShutdow
   }
 
   unpair(): SyncStatus {
+    // On a standby PC the change log belongs to the standby copy: leave it alone.
+    if (this.getCfg('standby_token')) return this.getStatus();
     this.db.transaction(() => {
       this.db.raw.prepare('UPDATE sync_flags SET paired=0 WHERE id=1').run();
       this.db.raw.prepare('DELETE FROM sync_outbox').run();

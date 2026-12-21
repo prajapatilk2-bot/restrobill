@@ -1,5 +1,5 @@
 import React from 'react';
-import type { PrintDoc, PaperSize } from '@restrobill/shared';
+import { kotLabel, type PrintDoc, type PaperSize } from '@restrobill/shared';
 
 /** ₹ for the browser (every Windows font has it). */
 const rs = (paise: number): string => {
@@ -32,7 +32,7 @@ export function PrintDocument({ doc, paper }: { doc: PrintDoc; paper: PaperSize 
           <div className="pd-c" style={{ fontSize: '1.2em' }}>
             <b>{doc.kot.isCancel ? '=== CANCEL KOT ===' : 'KOT'}</b>
           </div>
-          <div className="pd-c" style={{ fontSize: '1.8em' }}><b>KOT #{doc.kot.kotNumber}</b></div>
+          <div className="pd-c" style={{ fontSize: '1.8em' }}><b>KOT #{kotLabel(doc.kot)}</b></div>
           {doc.stationName && <div className="pd-row"><span>Station:</span><b>{doc.stationName}</b></div>}
           <div className="pd-row"><span>{doc.kot.tableName ? 'Table:' : ''}</span><b>{doc.kot.tableName ?? 'TAKEAWAY'}</b></div>
           <div className="pd-row"><span>Waiter:</span><span>{doc.kot.waiterName}</span></div>
