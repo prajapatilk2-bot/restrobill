@@ -48,6 +48,7 @@ jobs:
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_stageb"
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_stagec"
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_staged"
+          psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_stagee"
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -90,3 +91,12 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://rb@127.0.0.1:5432/rb_staged
         run: pnpm --filter @restrobill/server exec node --test --test-concurrency=1 test/cloud-stage-d.test.js
+
+      # Stage E: what a real deployment needs - the setup key for the first login on the cloud, the way out when the PIN
+      # secret is lost, a weak login secret refused, and render.yaml asking for the right settings.
+      # Not tested here: real Render and real Neon.
+      - name: Run the deployment tests (stage E)
+        timeout-minutes: 15
+        env:
+          TEST_DATABASE_URL: postgres://rb@127.0.0.1:5432/rb_stagee
+        run: pnpm --filter @restrobill/server exec node --test --test-concurrency=1 test/cloud-stage-e.test.js
