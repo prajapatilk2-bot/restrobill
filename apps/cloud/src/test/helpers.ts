@@ -39,7 +39,16 @@ export async function waitFor<T>(what: string, fn: () => Promise<T | false | und
 export async function resetDatabase(url = PG_URL): Promise<void> {
   const c = new Client({ connectionString: url });
   await c.connect();
-  await c.query('DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;');
+  // A leftover connection that holds a lock would make DROP wait for ever (a CI run once hung here for 30+ minutes).
+  // Fail with a clear message instead, naming who holds the database.
+  await c.query("SET lock_timeout = '20s'");
+  try {
+    await c.query('DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;');
+  } catch (e) {
+    const who = await c.query("SELECT pid, application_name, state, left(query, 80) q FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()");
+    await c.end();
+    throw new Error(`resetDatabase could not drop the schema (${(e as Error).message}). Other connections: ${JSON.stringify(who.rows)}`);
+  }
   await c.end();
 }
 
