@@ -485,3 +485,64 @@ seen it.
 - A **PIN changed on the PC** during an emergency is not carried to the cloud (it shows as a staff conflict without the PIN).
 - **Real Render wake-up times**, real Neon, and how often the free plans really sleep: stage E.
 - **Two shop PCs** paired with one cloud at the same time: not tested.
+
+---
+
+## 18. Stage E – putting it on Render + Neon (deploy guide and what had to change)
+
+**The owner's guide:** `docs/DEPLOY_CLOUD.md` (very simple language, exact clicks for Neon and Render, the 4 secrets, how to back up the
+PIN secret, linking the shop PC, the emergency address, and a live test list: a normal order, then switching the cloud off on purpose
+and on again). `render.yaml` now deploys the **whole app** (`apps/server` + the screens) as the cloud. The old owner-view program
+(`apps/cloud`) is no longer what Render runs; its guide is marked as replaced.
+
+### 18.1 What the owner types (and what Render makes)
+
+| Setting | Who | Notes |
+|---|---|---|
+| `DATABASE_URL` | owner pastes (from Neon) | secret. Use the **direct** address (Neon "Connection pooling" switched **off**) |
+| `PIN_PEPPER` ("PIN secret") | owner makes and types | secret, 16+ characters. **Back it up** (guide step 1). Also typed once on the shop PC |
+| `JWT_SECRET` ("login secret") | **Render makes** it | the cloud refuses to start with a weak or sample one |
+| `SETUP_KEY` ("setup key") | **Render makes** it | read once for the first login, then deleted |
+| `RESTAURANT_ID` | not needed | one cloud serves one restaurant; a fixed id is used when it is left out |
+
+### 18.2 What changed in the program for a real deployment
+
+- **The first login on the cloud needs the setup key.** A new cloud has an Admin with the default PIN `0000`, and the cloud is on the
+  public internet: without this, anyone who found the address could take the restaurant. Only the **admin on the default PIN** is asked;
+  staff the admin created log in normally; the shop PC is unchanged. If `SETUP_KEY` is not set at all, the cloud refuses the default PIN
+  and says what to do.
+- **A lost PIN secret is no longer a dead end.** Before, a wrong or lost `PIN_PEPPER` stopped the cloud for ever. Now the stop message says how
+  to start the PINs again on purpose: a **new** `PIN_PEPPER` plus `RESET_STAFF_PINS=yes`. Every PIN is reset, the admin is back to `0000`
+  **behind the setup key**, and **no restaurant data is touched**. If the secret is the right one, the flag is ignored, so leaving it on is
+  harmless.
+- The Neon address may contain `channel_binding=require`, which the database driver cannot do; it is removed (the connection stays
+  encrypted). A start-up setting that some connection poolers refuse was replaced by a client-side timeout.
+- Security headers and the proxy setting on the cloud; the upload limit raised for the shop PC's hand-back.
+- A server **refuses** to run as the cloud with a weak login secret.
+
+### 18.3 What the tests proved
+
+`apps/server/test/cloud-stage-e.test.js` (12) + earlier suites, all green:
+
+| Check | Result |
+|---|---|
+| `render.yaml` runs `apps/server` as the cloud, builds the screens, asks for `DATABASE_URL` and `PIN_PEPPER`, generates `JWT_SECRET` and `SETUP_KEY`, contains **no** secret value or database address, and has `autoDeploy: false` | PASSED |
+| The guide names every setting `render.yaml` asks for | PASSED |
+| First login: `0000` alone refused; wrong key refused; right key works; after the PIN is changed the key is never asked again; new staff log in without it | PASSED |
+| A cloud started with no setup key refuses `0000` and names `SETUP_KEY` | PASSED |
+| The shop PC is not affected (no key) | PASSED |
+| A weak login secret is refused; `RESTAURANT_ID` can be left out | PASSED |
+| Lost PIN secret: the cloud refuses to start and names the way out. With `RESET_STAFF_PINS=yes` + a new secret: **data kept**, old PINs dead, `0000` needs the setup key, new PINs set, **a later restart keeps them** (flag still on, nothing reset again) | PASSED |
+| The Neon address with `channel_binding` is cleaned | PASSED |
+| **Rehearsal of `render.yaml`:** the exact build command from a **clean copy** of the repository succeeds; the start command, with Render's variables and port 10000 and a Neon-style address, serves `/api/healthz`, `/admin` and the login with the setup key box | PASSED (on this computer) |
+| Stages B (7), C (11), D (5), unit (34), failover browser (4), browser suite on the PC (61 passed, 1 skipped) and as the cloud (40 passed, 22 skipped, now entering the setup key) | PASSED |
+
+### 18.4 NOT tested (said plainly)
+
+- **Real Render and real Neon.** Nothing here touched them. The rehearsal proves the commands and the program, not the Render platform: its build
+  time, its memory limit on the free plan (the app has not been measured against 512 MB), its wake-up time, and its health check.
+- **The guide has not been followed by a person on the real Render and Neon pages.** The clicks are written from how those pages are known to look; **button names may differ**. The first real run is the real test of the guide.
+- **Neon's connection pooler** (the guide says to use the direct address because the pooled one was not tried) and a real Neon wake-up delay.
+- **The free plans' limits over a month** (Neon's awake hours with the shop PC polling).
+- **A real phone, real Wi-Fi and the https-to-http jump**, as in stage D.
+- Existing restaurants: **old bills on the shop PC are not carried to the cloud** (they stay in the PC's backup). The guide says so.

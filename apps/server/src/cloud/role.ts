@@ -33,6 +33,9 @@ export interface CloudRoleConfig {
   pinPepper: string;
 }
 
+/** Used when RESTAURANT_ID is not set. Safe because every restaurant has its own cloud and its own database. */
+export const DEFAULT_RESTAURANT_ID = '00000000-0000-4000-8000-000000000001';
+
 export function readRole(env: NodeJS.ProcessEnv = process.env): AppRole {
   return (env.RESTROBILL_ROLE ?? '').trim().toLowerCase() === 'cloud' ? 'cloud' : 'local';
 }
@@ -56,11 +59,15 @@ export function readCloudConfig(env: NodeJS.ProcessEnv = process.env): CloudRole
     if (!databaseUrl) {
       throw new Error('RESTROBILL_ROLE=cloud needs DATABASE_URL (the PostgreSQL/Neon address).');
     }
-    if (!restaurantId) {
-      throw new Error('RESTROBILL_ROLE=cloud needs RESTAURANT_ID (which restaurant this cloud serves).');
+    if (restaurantId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(restaurantId)) {
+      throw new Error('RESTAURANT_ID must be a UUID. You can leave it out: one cloud serves one restaurant.');
     }
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(restaurantId)) {
-      throw new Error('RESTAURANT_ID must be a UUID, as shown on the cloud owner page.');
+    const jwt = (env.JWT_SECRET ?? '').trim();
+    if (jwt.length < 32 || jwt === 'restrobill-secret-change-in-prod') {
+      throw new Error(
+        'RESTROBILL_ROLE=cloud needs a strong JWT_SECRET (at least 32 characters, not the sample one). ' +
+          'It is the secret that proves who is logged in. On Render it is made for you automatically.',
+      );
     }
     if ((env.PIN_PEPPER ?? '').trim().length < 16) {
       throw new Error(
@@ -74,7 +81,8 @@ export function readCloudConfig(env: NodeJS.ProcessEnv = process.env): CloudRole
   return {
     role,
     databaseUrl,
-    restaurantId,
+    // One cloud serves ONE restaurant (its own database), so the id is only a label for the rows. Left out, a fixed one is used.
+    restaurantId: restaurantId || DEFAULT_RESTAURANT_ID,
     billSeries: series || (role === 'cloud' ? 'C' : ''),
     pinPepper: (env.PIN_PEPPER ?? '').trim(),
   };

@@ -10,6 +10,7 @@ import { StandbyController } from './standby.controller';
 import { FailoverController } from './failover.controller';
 import { UploadService } from './upload.service';
 import { DeviceGuard } from './device.guard';
+import { DatabaseService } from '../database/database.service';
 import { SafeStoreService } from './safe-store';
 import { CloudFlushService } from './flush.service';
 import { CloudRebuildService } from './rebuild.service';
@@ -45,6 +46,7 @@ export class CloudModule implements OnModuleInit, OnModuleDestroy {
     private readonly rebuild: CloudRebuildService,
     private readonly flush: CloudFlushService,
     private readonly agents: AgentQueueService,
+    private readonly db: DatabaseService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -53,7 +55,15 @@ export class CloudModule implements OnModuleInit, OnModuleDestroy {
     // A cloud that cannot reach its safe store must not come up and start
     // taking orders it has no way to keep.
     await this.store.ensureSchema();
-    await this.rebuild.rebuild();
+    const rebuilt = await this.rebuild.rebuild();
+    if (rebuilt.pinsReset) {
+      // write the reset PINs back to PostgreSQL, sealed with the NEW PIN_PEPPER, before anybody can log in
+      this.db.raw
+        .prepare("INSERT INTO sync_outbox (entity, entity_id, op, origin, changed_at) SELECT 'user', id, 'upsert', 0, strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM users")
+        .run();
+      await this.flush.flushNow();
+      this.logger.warn('Staff PINs were reset. Log in as the admin with PIN 0000 and the setup key, then set new PINs.');
+    }
 
     // Safety net: a change that was left behind by a failed request (the user
     // saw "not saved") is retried, so it becomes durable as soon as PostgreSQL

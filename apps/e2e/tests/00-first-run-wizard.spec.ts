@@ -31,6 +31,9 @@ test('the wizard forces a new PIN: 0000, mismatching and too-short PINs are refu
 
 test('wizard: new PIN → restaurant name → printer → skip cloud → staff link and QR → Admin', async ({ page }) => {
   await page.goto('/admin/welcome');
+  // on the cloud the very first login also needs the setup key (the test server is started with one)
+  await expect(page.getByTestId('new-pin')).toBeVisible();
+  if (process.env.SETUP_KEY && await page.getByTestId('welcome-setup-key').count()) await page.getByTestId('welcome-setup-key').fill(process.env.SETUP_KEY);
   await page.getByTestId('new-pin').fill('4821');
   await page.getByTestId('new-pin-2').fill('4821');
   await page.getByTestId('save-pin').click();

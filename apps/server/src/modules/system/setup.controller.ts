@@ -36,6 +36,8 @@ export class SetupController {
       role: isCloud() ? 'cloud' : 'local',
       installed: isInstalled(),
       needsSetup,
+      // the login screen shows a "Setup key" box (cloud only, until the default PIN is replaced)
+      setupKeyRequired: isCloud() && needsSetup,
       restaurantName: this.settings.get().restaurantName,
       port,
       addresses: ips,

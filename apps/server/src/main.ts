@@ -1,6 +1,8 @@
 import './bootstrap-env';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { isCloud } from './cloud/role';
 import { WsAdapter } from '@nestjs/platform-ws';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { AppModule } from './app.module';
@@ -17,7 +19,20 @@ import * as QRCode from 'qrcode';
 const webDistPath = path.join(__dirname, '..', '..', 'web', 'dist');
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule, { logger: ['log', 'warn', 'error'] });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ['log', 'warn', 'error'], bodyParser: false });
+  // the shop PC hands back what it did in an emergency in batches of up to 500 records
+  app.useBodyParser('json', { limit: '4mb' });
+  if (isCloud()) {
+    // Render puts a proxy in front: needed for real client addresses and to know the page came by https
+    app.set('trust proxy', 1);
+    app.disable('x-powered-by');
+    app.use((_req: unknown, res: { setHeader(k: string, v: string): void }, next: () => void) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+      next();
+    });
+  }
 
   // Global validation
   app.useGlobalPipes(

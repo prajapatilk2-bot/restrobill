@@ -1,5 +1,9 @@
 # Putting RestroBill's cloud copy online (free plan)
 
+> **This guide is for the OLD "owner view" copy and is replaced.** RestroBill now runs as the real cloud (the main place),
+> on Render + Neon. Use **[docs/DEPLOY_CLOUD.md](DEPLOY_CLOUD.md)** instead. The rest of this page is kept only for people who
+> already run the old owner-view copy (`apps/cloud`).
+
 This guide is for a non-technical owner. You do **not** need to install anything on a server.
 It takes about 30–40 minutes the first time.
 
