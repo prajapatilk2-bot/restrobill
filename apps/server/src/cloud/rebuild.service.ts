@@ -3,7 +3,8 @@ import { DatabaseService } from '../database/database.service';
 import { SafeStoreService } from './safe-store';
 import { applyDoc, resetColumnCache } from './apply-doc';
 import { ALL_SPECS } from './entities';
-import { openPinHash, unusablePinHash } from './pin-vault';
+import * as bcrypt from 'bcryptjs';
+import { openPinHash, unusablePinHash, PinVaultError } from './pin-vault';
 
 /**
  * Tables that hold restaurant data owned by the safe store. Cleared before a
@@ -45,6 +46,8 @@ export const OWNED_TABLES = [
 export interface RebuildReport {
   documents: number;
   pins: number;
+  /** the stored PINs could not be opened and the owner asked for a reset: every PIN was reset (see docs/DEPLOY_CLOUD.md) */
+  pinsReset: boolean;
   /** Staff whose PIN was not in the safe store; they must be given a new one. */
   withoutPin: string[];
   skipped: { type: string; id: string; reason: string }[];
@@ -67,7 +70,7 @@ export class CloudRebuildService {
   async rebuild(): Promise<RebuildReport> {
     const docs = await this.store.readAll();
     const pins = await this.store.readPinVerifiers();
-    const report: RebuildReport = { documents: 0, pins: 0, withoutPin: [], skipped: [] };
+    const report: RebuildReport = { documents: 0, pins: 0, pinsReset: false, withoutPin: [], skipped: [] };
     const raw = this.db.raw;
     resetColumnCache();
 
@@ -77,9 +80,26 @@ export class CloudRebuildService {
     // afterwards, or the row could not be written at all and everything that
     // points at that user would break.
     const pinByUser = new Map<string, { hash: string; changedAt: string | null }>();
-    for (const p of pins) {
-      // A wrong PIN_PEPPER must stop the cloud, not quietly lock out all staff.
-      pinByUser.set(p.userId, { hash: openPinHash(p.sealed, this.store.pinPepper), changedAt: p.pinChangedAt });
+    try {
+      for (const p of pins) {
+        pinByUser.set(p.userId, { hash: openPinHash(p.sealed, this.store.pinPepper), changedAt: p.pinChangedAt });
+      }
+    } catch (e) {
+      if (!(e instanceof PinVaultError)) throw e;
+      // The stored PINs cannot be opened with this PIN_PEPPER: it is not the one they were saved with (or it was lost).
+      // Normally this STOPS the cloud: quietly locking everybody out would be worse. The owner can choose, on purpose, to
+      // throw the old PINs away: set RESET_STAFF_PINS=yes together with a NEW PIN_PEPPER. Then the admin gets the default
+      // PIN 0000 back (the first login needs the setup key) and everybody else must be given a new PIN.
+      // If the secret is the right one, RESET_STAFF_PINS is ignored, so leaving it switched on does no harm.
+      if ((process.env.RESET_STAFF_PINS ?? '').trim().toLowerCase() !== 'yes') {
+        throw new PinVaultError(
+          `${e.message} If the old secret is lost for good, you can start again on purpose: in Render add RESET_STAFF_PINS = yes ` +
+            'and type a NEW PIN_PEPPER. Every staff PIN is then reset (the admin gets 0000 again and needs the setup key).',
+        );
+      }
+      pinByUser.clear();
+      report.pinsReset = true;
+      this.logger.warn('RESET_STAFF_PINS=yes: the stored staff PINs could not be opened and are being thrown away. The admin PIN is 0000 again.');
     }
 
     // Order of documents follows the order they were written, but a bill can
@@ -105,6 +125,14 @@ export class CloudRebuildService {
           let doc = d.doc;
           if (d.type === 'user') {
             const known = pinByUser.get(d.id);
+            if (report.pinsReset) {
+              // start again: the admin can log in with 0000 + the setup key; nobody else can until given a new PIN
+              doc = { ...doc, pin_hash: doc.role === 'admin' ? bcrypt.hashSync('0000', 10) : unusablePinHash(), pin_changed_at: null };
+              if (doc.role !== 'admin') report.withoutPin.push(String(doc.name ?? d.id));
+              applyDoc(raw, d.type, d.id, doc, ALL_SPECS);
+              report.documents += 1;
+              continue;
+            }
             const hash = known?.hash;
             if (known) {
               report.pins += 1;

@@ -17,6 +17,7 @@ const crypto = require('crypto');
 const SERVER = path.join(__dirname, '..', 'dist', 'main.js');
 const FAKE_PRINTER = path.join(__dirname, '..', '..', 'e2e', 'support', 'fake-printer.js');
 const PEPPER = 'test-pepper-not-a-real-secret-0123456789';
+const SETUP_KEY = 'test-setup-key-not-a-real-secret-abcdef';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -117,7 +118,7 @@ class Node {
   async adminToken(pin) {
     const users = await this.api('GET', '/api/auth/users');
     const admin = users.body.find((u) => u.role === 'admin');
-    const r = await this.api('POST', '/api/auth/login', { userId: admin.id, pin });
+    const r = await this.api('POST', '/api/auth/login', { userId: admin.id, pin, setupKey: SETUP_KEY });
     assertOk(r, 'log in as the admin');
     return { token: r.body.token, adminId: admin.id, requirePinChange: r.body.requirePinChange };
   }
@@ -130,7 +131,7 @@ class Cloud extends Node {
     this.databaseUrl = opts.databaseUrl ?? process.env.TEST_DATABASE_URL;
   }
   baseEnv() {
-    return { RESTROBILL_ROLE: 'cloud', DATABASE_URL: this.databaseUrl, RESTAURANT_ID: this.restaurantId, PIN_PEPPER: PEPPER };
+    return { RESTROBILL_ROLE: 'cloud', DATABASE_URL: this.databaseUrl, RESTAURANT_ID: this.restaurantId, PIN_PEPPER: PEPPER, SETUP_KEY };
   }
 }
 
@@ -167,4 +168,4 @@ async function psql(sql, url) {
   try { return await c.query(sql); } finally { await c.end(); }
 }
 
-module.exports = { Node, Cloud, Pc, FakePrinter, PEPPER, sleep, freePort, assertOk, waitFor, psql, SERVER };
+module.exports = { Node, Cloud, Pc, FakePrinter, PEPPER, SETUP_KEY, sleep, freePort, assertOk, waitFor, psql, SERVER };

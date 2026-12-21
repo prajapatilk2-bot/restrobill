@@ -14,11 +14,13 @@ import { AuthService } from './auth.service';
 import { JwtAuthGuard, RolesGuard, Roles, CurrentUser } from './guards';
 import type { JwtPayload } from './auth.service';
 import type { UserRole } from '@restrobill/shared';
-import { IsString, MinLength, MaxLength, IsIn } from 'class-validator';
+import { IsString, MinLength, MaxLength, IsIn, IsOptional } from 'class-validator';
 
 class LoginDto {
   @IsString() userId!: string;
   @IsString() @MinLength(4) @MaxLength(8) pin!: string;
+  /** Only on the cloud, only for the very first login with the default PIN (see AuthService.login). */
+  @IsOptional() @IsString() @MaxLength(200) setupKey?: string;
 }
 
 class CreateUserDto {
@@ -38,7 +40,7 @@ export class AuthController {
   @Post('login')
   @HttpCode(200)
   login(@Body() dto: LoginDto) {
-    return this.auth.login(dto.userId, dto.pin);
+    return this.auth.login(dto.userId, dto.pin, dto.setupKey);
   }
 
   @Get('me')

@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
+import { isCloud } from '../../cloud/role';
 import * as crypto from 'crypto';
 import { DatabaseService } from '../../database/database.service';
 import type { User, UserRole } from '@restrobill/shared';
@@ -43,7 +44,7 @@ export class AuthService {
     private readonly jwt: JwtService,
   ) {}
 
-  async login(userId: string, pin: string): Promise<{ token: string; user: User; requirePinChange: boolean }> {
+  async login(userId: string, pin: string, setupKey?: string): Promise<{ token: string; user: User; requirePinChange: boolean }> {
     const row = this.db
       .prepare<[string], UserRow>('SELECT * FROM users WHERE id = ? AND is_active = 1')
       .get(userId) as UserRow | undefined;
@@ -57,6 +58,22 @@ export class AuthService {
     if (!match) {
       this.recordFailedAttempt(userId);
       throw new UnauthorizedException('Incorrect PIN');
+    }
+
+    // The cloud is on the public internet. Until the owner has replaced the default PIN, anyone who finds the address could
+    // log in with it and take the restaurant. So the first login there also needs SETUP_KEY, which only the owner can read
+    // (in Render). On the billing PC (inside the shop) nothing changes.
+    if (isCloud() && row.role === 'admin' && !row.pin_changed_at) {
+      const expected = (process.env.SETUP_KEY ?? '').trim();
+      if (!expected) {
+        throw new ForbiddenException('The first login on the cloud needs a setup key. Add SETUP_KEY in Render (Environment), then try again.');
+      }
+      const given = Buffer.from(String(setupKey ?? '').trim());
+      const want = Buffer.from(expected);
+      if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
+        this.recordFailedAttempt(userId);
+        throw new UnauthorizedException('The setup key is missing or wrong. Copy it from Render (Environment, SETUP_KEY).');
+      }
     }
 
     // Clear failed attempts on success

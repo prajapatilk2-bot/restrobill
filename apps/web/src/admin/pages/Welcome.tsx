@@ -45,6 +45,7 @@ export default function WelcomePage() {
   const [cloudUrl, setCloudUrl] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
+  const [setupKey, setSetupKey] = useState('');
   const [printerLink, setPrinterLink] = useState('/admin/settings');
 
   useEffect(() => { if (info && !name) setName(info.restaurantName); }, [info]);
@@ -67,7 +68,7 @@ export default function WelcomePage() {
       const users = await authApi.listUsers();
       const admin = users.find((u) => u.role === 'admin' && u.isActive);
       if (!admin) throw new Error('No administrator found.');
-      await login(admin.id, '0000');             // only works while the default PIN is still in place
+      await login(admin.id, '0000', info.setupKeyRequired ? setupKey : undefined); // only works while the default PIN is still in place (on the cloud the setup key is needed too)
       await authApi.changeMyPin(pin);
       await login(admin.id, pin);
       toast.success('Your new PIN is saved. Do not forget it!');
@@ -122,6 +123,9 @@ export default function WelcomePage() {
           <div className="space-y-4">
             <h2 className="text-lg font-semibold">Step 1 – Choose your own PIN</h2>
             <p className="text-sm text-gray-600">The PIN <b>0000</b> that came with RestroBill is not safe. Choose a new PIN (4 to 8 digits) for the Admin. This step cannot be skipped.</p>
+            {info.setupKeyRequired && (
+              <input className={box} type="password" autoComplete="off" placeholder="Setup key (from Render: Environment, SETUP_KEY)" aria-label="Setup key" data-testid="welcome-setup-key" value={setupKey} onChange={(e) => setSetupKey(e.target.value)} />
+            )}
             <input className={box} type="password" inputMode="numeric" maxLength={8} placeholder="New PIN" aria-label="New PIN" data-testid="new-pin" value={pin} onChange={(e) => setPin(e.target.value)} />
             <input className={box} type="password" inputMode="numeric" maxLength={8} placeholder="Type the new PIN again" aria-label="New PIN again" data-testid="new-pin-2" value={pin2} onChange={(e) => setPin2(e.target.value)} />
             <Button size="lg" loading={busy} data-testid="save-pin" onClick={savePin}>Save PIN and continue</Button>

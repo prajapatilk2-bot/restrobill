@@ -53,18 +53,16 @@ export class SafeStoreService implements OnModuleDestroy {
     }
     if (!this.pool) {
       this.pool = new Pool({
-        connectionString: this.config.databaseUrl,
+        connectionString: cleanConnectionString(this.config.databaseUrl),
         max: 4,
         // Neon closes idle connections; keep the pool small and patient rather
         // than letting a request fail while the database is waking up.
         connectionTimeoutMillis: 15_000,
         idleTimeoutMillis: 30_000,
-        // Without these a connection to something that is not PostgreSQL - a
-        // wrong port, or a connection wedged by a dropped network - waits for
-        // an answer that never comes, and the request (or the start-up) hangs
-        // for ever instead of failing and saying so.
+        // Without this a connection to something that is not PostgreSQL - a wrong port, or a connection wedged by a dropped
+        // network - waits for an answer that never comes, and the request (or the start-up) hangs for ever instead of failing
+        // and saying so. It is checked here, not by the database: a start-up setting is refused by some connection poolers.
         query_timeout: 30_000,
-        statement_timeout: 30_000,
         ssl: /sslmode=require|neon\.tech/i.test(this.config.databaseUrl)
           ? { rejectUnauthorized: true }
           : undefined,
@@ -585,5 +583,19 @@ export class SafeStoreService implements OnModuleDestroy {
       [this.config.restaurantId],
     );
     return Number(r.rows[0].n);
+  }
+}
+
+/**
+ * Neon's "Connect" box can add `channel_binding=require` to the address. The PostgreSQL driver used here does not support it
+ * and would refuse to connect, so it is taken out. The connection is still encrypted (sslmode=require stays).
+ */
+export function cleanConnectionString(url: string): string {
+  try {
+    const u = new URL(url);
+    u.searchParams.delete('channel_binding');
+    return u.toString();
+  } catch {
+    return url;
   }
 }

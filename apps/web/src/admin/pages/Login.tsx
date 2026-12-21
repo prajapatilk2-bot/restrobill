@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '../../lib/auth-store';
 import { Button, Input } from '../../components';
-import { auth } from '../../lib/api';
+import { auth, setupApi } from '../../lib/api';
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -13,6 +13,8 @@ export default function LoginPage() {
   const [pin, setPin] = useState('');
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [setupKey, setSetupKey] = useState('');
+  const [needKey, setNeedKey] = useState(false);
 
   const loadUsers = async () => {
     try {
@@ -20,6 +22,7 @@ export default function LoginPage() {
       const res = await fetch('/api/auth/users', {
         headers: { 'Content-Type': 'application/json' },
       });
+      setupApi.info().then((i) => setNeedKey(!!i.setupKeyRequired)).catch(() => undefined);
       if (res.ok) {
         const data = await res.json() as { id: string; name: string; role: string; isActive?: boolean }[];
         setUsers(data.filter(u => u.isActive ?? true));
@@ -36,7 +39,7 @@ export default function LoginPage() {
     if (!selectedUserId || !pin) { toast.error('Select user and enter PIN'); return; }
     setLoading(true);
     try {
-      const mustChangePin = await login(selectedUserId, pin);
+      const mustChangePin = await login(selectedUserId, pin, needKey ? setupKey : undefined);
       // an administrator who still has the default PIN goes to the first-run wizard (forced PIN change)
       const role = users.find((u) => u.id === selectedUserId)?.role;
       navigate(mustChangePin && role === 'admin' && location.pathname.startsWith('/admin') ? '/admin/welcome' : '/admin/dashboard');
@@ -86,6 +89,18 @@ export default function LoginPage() {
                 placeholder="Enter PIN"
               />
             </div>
+
+            {needKey && (
+              <div className="bg-amber-50 border border-amber-200 rounded-lg p-3" data-testid="setup-key-box">
+                <label className="text-sm font-medium text-gray-800 block mb-1">Setup key</label>
+                <input
+                  type="password" autoComplete="off" value={setupKey} onChange={(e) => setSetupKey(e.target.value)}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="From Render: Environment, SETUP_KEY"
+                  data-testid="setup-key"
+                />
+                <p className="text-xs text-gray-600 mt-1">Needed once, for the very first login on the cloud (while the PIN is still 0000).</p>
+              </div>
+            )}
 
             {/* PIN keypad for touch */}
             <div className="grid grid-cols-3 gap-2">

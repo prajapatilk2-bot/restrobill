@@ -21,6 +21,7 @@ const crypto = require('crypto');
 const DB_URL = process.env.TEST_DATABASE_URL;
 const SERVER = path.join(__dirname, '..', 'dist', 'main.js');
 const PEPPER = 'test-pepper-not-a-real-secret-0123456789';
+const SETUP_KEY = 'test-setup-key-not-a-real-secret-abcdef';
 
 const describeIf = DB_URL ? describe : describe.skip;
 
@@ -65,6 +66,7 @@ class Cloud {
         DATABASE_URL: this.databaseUrl,
         RESTAURANT_ID: this.restaurantId,
         PIN_PEPPER: PEPPER,
+        SETUP_KEY,
         DATA_DIR: this.dataDir,
         PORT: String(this.port),
         JWT_SECRET: crypto.randomBytes(32).toString('hex'),
@@ -121,7 +123,7 @@ class Cloud {
   async adminToken(pin) {
     const users = await this.api('GET', '/api/auth/users');
     const admin = users.body.find((u) => u.role === 'admin');
-    const r = await this.api('POST', '/api/auth/login', { userId: admin.id, pin });
+    const r = await this.api('POST', '/api/auth/login', { userId: admin.id, pin, setupKey: SETUP_KEY });
     assertOk(r, 'log in as the admin');
     return { token: r.body.token, adminId: admin.id };
   }

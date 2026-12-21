@@ -1,24 +1,49 @@
-# Render Blueprint for the RestroBill cloud copy (free plan).
-# Nothing here is written to disk at run time: Render's free plan forgets local files.
-# All data lives in the Neon PostgreSQL database named by DATABASE_URL.
+# Render Blueprint: the WHOLE RestroBill app running as THE CLOUD (the primary).
+# Step by step, in simple words: docs/DEPLOY_CLOUD.md
+#
+# What runs here is apps/server (the same program as on the billing PC) with its screens (Admin, POS, Waiter, Kitchen).
+# Its working copy lives in memory / a temporary folder and is REBUILT from your Neon database every time it starts,
+# so the free plan forgetting its disk loses nothing. Everything that matters is in Neon.
+#
+# You type two things in the Render page (never in chat, never in this file):
+#   DATABASE_URL  - the address of your Neon database
+#   PIN_PEPPER    - your PIN secret (a long sentence only you know; back it up, see the guide)
+# Render makes the other two for you:
+#   JWT_SECRET    - the login secret (you never need to type it)
+#   SETUP_KEY     - read it once for the very first login, then delete it
 services:
   - type: web
-    name: restrobill-cloud
+    name: restrobill
     runtime: node
     plan: free
     region: singapore
-    buildCommand: corepack enable && pnpm install --frozen-lockfile --filter "@restrobill/cloud..." && pnpm --filter @restrobill/shared build && pnpm --filter @restrobill/cloud build
-    startCommand: node apps/cloud/dist/main.js
-    healthCheckPath: /healthz
+    # A live restaurant must not change by itself: you press "Manual Deploy" when YOU want a new version.
+    autoDeploy: false
+    buildCommand: corepack enable && pnpm install --frozen-lockfile --filter "@restrobill/server..." --filter "@restrobill/web..." && pnpm --filter @restrobill/shared build && pnpm --filter @restrobill/server build && pnpm --filter @restrobill/web build
+    startCommand: node apps/server/dist/main.js
+    healthCheckPath: /api/healthz
     envVars:
       - key: NODE_VERSION
-        value: 20
+        value: 22
       - key: PNPM_NO_RELEASE_AGE_POLICY
         value: "true"
-      # You paste the Neon connection string here yourself, in the Render page (never in chat).
+      # This program is the CLOUD (the primary), not a billing PC.
+      - key: RESTROBILL_ROLE
+        value: cloud
+      # Render forgets this folder on every restart. That is fine: the working copy is rebuilt from Neon.
+      - key: DATA_DIR
+        value: /tmp/restrobill
+      # YOU paste the Neon address in the Render page (Environment). It is a password: treat it like one.
       - key: DATABASE_URL
         sync: false
-      # Render invents this for you. You read it once in the Render dashboard to create your owner login,
-      # then delete it to switch "create a restaurant" off.
+      # YOU type your PIN secret in the Render page (Environment). At least 16 characters. The staff PINs are locked with it.
+      # If it is ever lost and nothing else knows it, nobody can log in: back it up (guide, step 6).
+      - key: PIN_PEPPER
+        sync: false
+      # Render invents this. It is the secret that proves who is logged in. You never need to know it.
+      - key: JWT_SECRET
+        generateValue: true
+      # Render invents this. For the very first login (PIN 0000) the cloud also asks for it, so nobody else can take over a
+      # new cloud. Read it once in Render (Environment, eye icon), log in, choose your PIN, then DELETE it.
       - key: SETUP_KEY
         generateValue: true

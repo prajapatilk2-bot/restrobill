@@ -58,8 +58,8 @@ const del  = <T>(path: string)                        => request<T>('DELETE', pa
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
 export const auth = {
-  login: (userId: string, pin: string) =>
-    post<AuthLoginResponse>('/auth/login', { userId, pin }),
+  login: (userId: string, pin: string, setupKey?: string) =>
+    post<AuthLoginResponse>('/auth/login', setupKey ? { userId, pin, setupKey } : { userId, pin }),
   me: () => get<User>('/auth/me'),
   listUsers: () => get<User[]>('/auth/users'),
   createUser: (name: string, role: User['role'], pin: string) =>
@@ -281,6 +281,8 @@ export interface SetupInfo {
   addresses: string[]; urls: { admin: string; pos: string; waiter: string; kitchen: string }; waiterQr: string;
   /** 'cloud' when this server is the cloud, 'local' for the billing PC */
   role?: 'cloud' | 'local';
+  /** the cloud's very first login (default PIN) also needs the setup key from Render */
+  setupKeyRequired?: boolean;
 }
 export const setupApi = { info: () => get<SetupInfo>('/setup/info') };
 

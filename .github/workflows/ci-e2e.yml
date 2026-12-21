@@ -106,6 +106,8 @@ jobs:
       DATABASE_URL: postgres://rb@127.0.0.1:5432/rb_e2ecloud
       RESTAURANT_ID: 5b0a7a0e-3c6d-4a53-9e0b-2f6f5d9c1a11
       PIN_PEPPER: ci-test-pepper-not-a-secret-0123456789
+      SETUP_KEY: ci-test-setup-key-not-a-secret-abcdef
+      JWT_SECRET: ci-test-login-secret-not-a-secret-0123456789abcdef
 
     steps:
       - uses: actions/checkout@v4
