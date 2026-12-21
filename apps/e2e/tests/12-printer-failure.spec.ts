@@ -3,7 +3,10 @@
  * it prints by itself when the printer is back, or can be printed in the browser instead.
  */
 import { test, expect } from '@playwright/test';
-import { newSession, waiterOrder, printer, baselineBeforeAll } from '../support/helpers';
+import { newSession, waiterOrder, printer, baselineBeforeAll, CLOUD } from '../support/helpers';
+
+// On the cloud: a printer that is off; on the cloud the shop PC agent handles that. Covered by apps/server/test/cloud-stage-c.test.js (cloud + shop PC + fake printer).
+test.skip(CLOUD, 'the cloud has no printer: tickets go to the shop PC agent');
 
 test.describe.configure({ mode: 'serial' });
 

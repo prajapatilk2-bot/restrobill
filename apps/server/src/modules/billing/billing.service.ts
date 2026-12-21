@@ -482,6 +482,17 @@ export class BillingService {
 
   // ─── Invoice number sequencing ────────────────────────────────────────────
 
+  /**
+   * 'C' on the cloud, 'L' on a PC that is the cloud's standby copy, nothing on a PC that works alone (so its numbering
+   * carries on exactly as before). BILL_SERIES overrides.
+   */
+  private billSeries(): string {
+    const configured = readCloudConfig().billSeries;
+    if (configured) return configured;
+    const paired = this.db.raw.prepare("SELECT 1 FROM device_config WHERE key='standby_token'").get();
+    return paired ? 'L' : '';
+  }
+
   private nextBillNumber(now: string): string {
     const date = new Date(now);
     const month = date.getMonth() + 1;
@@ -490,8 +501,7 @@ export class BillingService {
     // The series letter keeps the cloud ('C') and the standby PC ('L') from
     // ever producing the same bill number. Shops running only the PC have no
     // letter, so their numbering carries on unchanged.
-    const series = readCloudConfig().billSeries;
-    const part = series ? `${series}-` : '';
+    const part = this.billSeries() ? `${this.billSeries()}-` : '';
     const fyKey = `bill_${part}FY${fy}-${String(fy + 1).slice(2)}`;
 
     const seq = this.db.raw

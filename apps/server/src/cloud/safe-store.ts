@@ -1,12 +1,12 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
-import type { SyncEntityType } from '@restrobill/shared';
+import * as crypto from 'crypto';
 import { readCloudConfig, type CloudRoleConfig } from './role';
 
 /** One entity document on its way to, or coming back from, the safe store. */
 export interface SafeDoc {
-  type: SyncEntityType;
+  type: string;
   id: string;
   op: 'upsert' | 'delete';
   changedAt: string;
@@ -135,6 +135,28 @@ export class SafeStoreService implements OnModuleDestroy {
          updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
          PRIMARY KEY (restaurant_id, user_id)
        )`,
+      // Whether a person has already replaced the default PIN. The staff document does not carry it, but the first-run
+      // wizard and the "you must change your PIN" screen depend on it, so it travels with the (sealed) PIN.
+      `ALTER TABLE staff_pin_verifiers ADD COLUMN IF NOT EXISTS pin_changed_at TEXT`,
+      // Standby PCs. A pairing code is shown once to the owner, valid for 15 minutes, used once; only its hash is kept.
+      // A device token is shown once to the PC; only its hash is kept, and it can be revoked at any time.
+      `CREATE TABLE IF NOT EXISTS standby_pairing_codes (
+         restaurant_id UUID NOT NULL,
+         code_hash     TEXT PRIMARY KEY,
+         expires_at    TIMESTAMPTZ NOT NULL,
+         used_at       TIMESTAMPTZ,
+         created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+       )`,
+      `CREATE TABLE IF NOT EXISTS standby_devices (
+         id            UUID PRIMARY KEY,
+         restaurant_id UUID NOT NULL,
+         label         TEXT NOT NULL DEFAULT '',
+         token_hash    TEXT NOT NULL UNIQUE,
+         created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+         revoked_at    TIMESTAMPTZ,
+         last_seen_at  TIMESTAMPTZ,
+         last_after    BIGINT NOT NULL DEFAULT 0
+       )`,
       // A cloud-written row has no billing PC behind it, so device_ref - added
       // by the apps/cloud migrations, absent on a database this method created -
       // must be allowed to be empty. Guarded by the catalog so that it is not an
@@ -247,7 +269,7 @@ export class SafeStoreService implements OnModuleDestroy {
       [this.config.restaurantId],
     );
     return r.rows.map((row) => ({
-      type: row.entity_type as SyncEntityType,
+      type: row.entity_type,
       id: row.entity_id,
       op: 'upsert' as const,
       changedAt: (row.source_changed_at ?? new Date(0)).toISOString(),
@@ -256,18 +278,18 @@ export class SafeStoreService implements OnModuleDestroy {
   }
 
   /** Saves the encrypted PIN hashes for the given staff, in one transaction. */
-  async putPinVerifiers(rows: { userId: string; sealed: string }[]): Promise<void> {
+  async putPinVerifiers(rows: { userId: string; sealed: string; pinChangedAt: string | null }[]): Promise<void> {
     if (rows.length === 0) return;
     const client = await this.getPool().connect();
     try {
       await client.query('BEGIN');
       for (const r of rows) {
         await client.query(
-          `INSERT INTO staff_pin_verifiers (restaurant_id, user_id, sealed, updated_at)
-           VALUES ($1,$2,$3, now())
+          `INSERT INTO staff_pin_verifiers (restaurant_id, user_id, sealed, pin_changed_at, updated_at)
+           VALUES ($1,$2,$3,$4, now())
            ON CONFLICT (restaurant_id, user_id) DO UPDATE
-             SET sealed = EXCLUDED.sealed, updated_at = now()`,
-          [this.config.restaurantId, r.userId, r.sealed],
+             SET sealed = EXCLUDED.sealed, pin_changed_at = EXCLUDED.pin_changed_at, updated_at = now()`,
+          [this.config.restaurantId, r.userId, r.sealed, r.pinChangedAt],
         );
       }
       await client.query('COMMIT');
@@ -280,12 +302,12 @@ export class SafeStoreService implements OnModuleDestroy {
   }
 
   /** Reads every stored PIN hash for the rebuild. */
-  async readPinVerifiers(): Promise<{ userId: string; sealed: string }[]> {
-    const r = await this.getPool().query<{ user_id: string; sealed: string }>(
-      `SELECT user_id, sealed FROM staff_pin_verifiers WHERE restaurant_id = $1`,
+  async readPinVerifiers(): Promise<{ userId: string; sealed: string; pinChangedAt: string | null }[]> {
+    const r = await this.getPool().query<{ user_id: string; sealed: string; pin_changed_at: string | null }>(
+      `SELECT user_id, sealed, pin_changed_at FROM staff_pin_verifiers WHERE restaurant_id = $1`,
       [this.config.restaurantId],
     );
-    return r.rows.map((row) => ({ userId: row.user_id, sealed: row.sealed }));
+    return r.rows.map((row) => ({ userId: row.user_id, sealed: row.sealed, pinChangedAt: row.pin_changed_at }));
   }
 
   /** Forgets the PIN of a staff member who no longer exists. */
@@ -295,6 +317,140 @@ export class SafeStoreService implements OnModuleDestroy {
       `DELETE FROM staff_pin_verifiers WHERE restaurant_id = $1 AND user_id = ANY($2::text[])`,
       [this.config.restaurantId, userIds],
     );
+  }
+
+  // ─── Standby PCs ───────────────────────────────────────────────────────────
+
+  private static hash(v: string): string {
+    return crypto.createHash('sha256').update(v).digest('hex');
+  }
+
+  /** A short code the owner reads out or types on the PC. No look-alike characters. Valid 15 minutes, once. */
+  async createPairingCode(): Promise<{ code: string; expiresAt: string }> {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = crypto.randomBytes(8);
+    let raw = '';
+    for (let i = 0; i < 8; i++) raw += alphabet[bytes[i] % alphabet.length];
+    const code = `${raw.slice(0, 4)}-${raw.slice(4)}`;
+    const r = await this.getPool().query<{ expires_at: Date }>(
+      `INSERT INTO standby_pairing_codes (restaurant_id, code_hash, expires_at)
+       VALUES ($1, $2, now() + interval '15 minutes') RETURNING expires_at`,
+      [this.config.restaurantId, SafeStoreService.hash(code)],
+    );
+    return { code, expiresAt: r.rows[0].expires_at.toISOString() };
+  }
+
+  /** Trades a valid code for a device token (returned ONCE). The code cannot be used again. */
+  async redeemPairingCode(code: string, label: string): Promise<{ token: string; deviceRef: string } | null> {
+    const client = await this.getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const used = await client.query(
+        `UPDATE standby_pairing_codes SET used_at = now()
+          WHERE code_hash = $1 AND restaurant_id = $2 AND used_at IS NULL AND expires_at > now()
+        RETURNING code_hash`,
+        [SafeStoreService.hash(code.trim().toUpperCase()), this.config.restaurantId],
+      );
+      if (used.rowCount === 0) { await client.query('ROLLBACK'); return null; }
+      const token = crypto.randomBytes(32).toString('base64url');
+      const deviceRef = crypto.randomUUID();
+      await client.query(
+        `INSERT INTO standby_devices (id, restaurant_id, label, token_hash) VALUES ($1,$2,$3,$4)`,
+        [deviceRef, this.config.restaurantId, label.slice(0, 80), SafeStoreService.hash(token)],
+      );
+      await client.query('COMMIT');
+      return { token, deviceRef };
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw new SafeStoreUnavailable(`Pairing could not be saved: ${(e as Error).message}`);
+    } finally {
+      client.release();
+    }
+  }
+
+  /** The device that owns this token, or null if it is unknown or has been revoked. */
+  async authDevice(token: string): Promise<{ id: string; label: string } | null> {
+    if (!token) return null;
+    const r = await this.getPool().query<{ id: string; label: string }>(
+      `UPDATE standby_devices SET last_seen_at = now()
+        WHERE token_hash = $1 AND restaurant_id = $2 AND revoked_at IS NULL
+      RETURNING id, label`,
+      [SafeStoreService.hash(token), this.config.restaurantId],
+    );
+    return r.rows[0] ?? null;
+  }
+
+  async listDevices(): Promise<{ id: string; label: string; createdAt: string; lastSeenAt: string | null; lastAfter: number; revoked: boolean }[]> {
+    const r = await this.getPool().query(
+      `SELECT id, label, created_at, last_seen_at, last_after, revoked_at IS NOT NULL AS revoked
+         FROM standby_devices WHERE restaurant_id = $1 ORDER BY created_at`,
+      [this.config.restaurantId],
+    );
+    return r.rows.map((x) => ({
+      id: x.id, label: x.label, createdAt: new Date(x.created_at).toISOString(),
+      lastSeenAt: x.last_seen_at ? new Date(x.last_seen_at).toISOString() : null,
+      lastAfter: Number(x.last_after), revoked: x.revoked,
+    }));
+  }
+
+  async revokeDevice(id: string): Promise<boolean> {
+    const r = await this.getPool().query(
+      `UPDATE standby_devices SET revoked_at = now() WHERE id = $1 AND restaurant_id = $2 AND revoked_at IS NULL`,
+      [id, this.config.restaurantId],
+    );
+    return (r.rowCount ?? 0) > 0;
+  }
+
+  async noteDeviceProgress(deviceId: string, after: number): Promise<void> {
+    await this.getPool().query(
+      `UPDATE standby_devices SET last_after = GREATEST(last_after, $2) WHERE id = $1`,
+      [deviceId, after],
+    );
+  }
+
+  /**
+   * What changed after change number `after`, oldest first, tombstones included, never cloud-only records.
+   * Safe because changes are written one batch at a time (see CloudFlushService), so a lower number can never
+   * appear after a higher one has been read.
+   */
+  async readChanges(after: number, limit: number, excludeTypes: string[]): Promise<{
+    changes: { type: string; id: string; seq: number; deleted: boolean; changedAt: string; doc: Record<string, unknown> | null }[];
+    lastSeq: number;
+    hasMore: boolean;
+    headSeq: number;
+  }> {
+    const rows = await this.getPool().query<{
+      entity_type: string; entity_id: string; seq: string; deleted: boolean;
+      source_changed_at: Date | null; data: Record<string, unknown>;
+    }>(
+      `SELECT entity_type, entity_id, seq, deleted, source_changed_at, data
+         FROM entities
+        WHERE restaurant_id = $1 AND seq > $2 AND NOT (entity_type = ANY($4::text[]))
+        ORDER BY seq ASC LIMIT $3`,
+      [this.config.restaurantId, after, limit + 1, excludeTypes],
+    );
+    const head = await this.getPool().query<{ last_seq: string }>(
+      `SELECT last_seq FROM cloud_entity_counter WHERE restaurant_id = $1`, [this.config.restaurantId],
+    );
+    const page = rows.rows.slice(0, limit);
+    return {
+      changes: page.map((r) => ({
+        type: r.entity_type, id: r.entity_id, seq: Number(r.seq), deleted: r.deleted,
+        changedAt: (r.source_changed_at ?? new Date(0)).toISOString(), doc: r.deleted ? null : r.data,
+      })),
+      lastSeq: page.length ? Number(page[page.length - 1].seq) : after,
+      hasMore: rows.rows.length > limit,
+      headSeq: Number(head.rows[0]?.last_seq ?? 0),
+    };
+  }
+
+  /** Latest time any staff PIN was saved, so a PC can skip downloading the PINs when nothing changed. */
+  async pinsVersion(): Promise<number> {
+    const r = await this.getPool().query<{ v: string | null }>(
+      `SELECT (extract(epoch from max(updated_at)) * 1000)::bigint AS v FROM staff_pin_verifiers WHERE restaurant_id = $1`,
+      [this.config.restaurantId],
+    );
+    return Number(r.rows[0]?.v ?? 0);
   }
 
   /** How many live documents the safe store holds (for Doctor and tests). */

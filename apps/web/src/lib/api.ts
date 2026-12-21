@@ -279,6 +279,8 @@ export const cloudSync = {
 export interface SetupInfo {
   version: string; installed: boolean; needsSetup: boolean; restaurantName: string; port: number;
   addresses: string[]; urls: { admin: string; pos: string; waiter: string; kitchen: string }; waiterQr: string;
+  /** 'cloud' when this server is the cloud, 'local' for the billing PC */
+  role?: 'cloud' | 'local';
 }
 export const setupApi = { info: () => get<SetupInfo>('/setup/info') };
 
@@ -297,6 +299,34 @@ export const system = {
   checkUpdate: () => post<UpdateStatus>('/system/update/check', {}),
   applyUpdate: () => post<{ started: boolean }>('/system/update/apply', {}),
   setUpdateUrl: (manifestUrl: string) => put<UpdateStatus>('/system/update/settings', { manifestUrl }),
+};
+
+// ─── Standby copy and print agent ─────────────────────────────────────────────
+
+export interface StandbyStatus {
+  role: 'local' | 'cloud'; paired: boolean; cloudUrl: string | null; label: string | null; pairedAt: string | null; paused: boolean;
+  lastOkAt: string | null; lastError: string | null; behind: number | null; catchingUp: boolean; pinsLoaded: boolean;
+}
+export interface AgentStatus { enabled: boolean; lastPollAt: string | null; lastError: string | null; handled: number; waitingToReport: number }
+export interface PcStandby { standby: StandbyStatus; agent: AgentStatus }
+export interface StandbyDevice { id: string; label: string; createdAt: string; lastSeenAt: string | null; lastAfter: number; revoked: boolean }
+export interface AgentSummary {
+  printWaiting: number; printCheck: number; whatsappWaiting: number; whatsappCheck: number; oldestWaitingSec: number | null;
+  devices: number; agentLastSeenAt: string | null;
+}
+export const standby = {
+  // on the shop PC
+  pc: () => get<PcStandby>('/standby-pc'),
+  pair: (b: { cloudUrl: string; code: string; secret: string; label?: string; confirmReplace?: boolean }) => post<PcStandby>('/standby-pc/pair', b),
+  unpair: () => post<PcStandby>('/standby-pc/unpair', {}),
+  pause: (paused: boolean) => post<PcStandby>('/standby-pc/pause', { paused }),
+  agent: (enabled: boolean) => post<PcStandby>('/standby-pc/agent', { enabled }),
+  syncNow: () => post<{ applied: number; standby: StandbyStatus }>('/standby-pc/sync-now', {}),
+  // on the cloud
+  makeCode: () => post<{ code: string; expiresAt: string }>('/standby/pairing-codes', {}),
+  devices: () => get<StandbyDevice[]>('/standby/devices'),
+  removeDevice: (id: string) => del<{ ok: boolean }>(`/standby/devices/${id}`),
+  agentSummary: () => get<AgentSummary>('/agent/summary'),
 };
 
 // ─── Formatting helpers (paise → display) ─────────────────────────────────────

@@ -18,6 +18,7 @@ import CloudSyncPage from './pages/CloudSync';
 import WelcomePage from './pages/Welcome';
 import SharePage from './pages/Share';
 import SystemPage from './pages/System';
+import StandbyPage from './pages/Standby';
 import PrinterSetupPage from './pages/PrinterSetup';
 import PrinterHelpPage from './pages/PrinterHelp';
 
@@ -33,6 +34,7 @@ function Layout() {
     { to: '/admin/settings',  label: '⚙️ Settings' },
     { to: '/admin/printers',  label: '🖨️ Printers' },
     { to: '/admin/whatsapp',  label: '💬 WhatsApp' },
+    { to: '/admin/standby',   label: '🖥️ Shop PC' },
     { to: '/admin/system',    label: '🛠️ System' },
     { to: '/admin/cloud',     label: '☁️ Cloud Sync' },
   ];
@@ -69,6 +71,7 @@ function Layout() {
           <Route path="printer-help" element={<PrinterHelpPage />} />
           <Route path="whatsapp"  element={<WhatsAppPage />} />
           <Route path="system"    element={<SystemPage />} />
+          <Route path="standby"   element={<StandbyPage />} />
           <Route path="cloud"     element={<CloudSyncPage />} />
           <Route path="*"         element={<Navigate to="dashboard" replace />} />
         </Routes>

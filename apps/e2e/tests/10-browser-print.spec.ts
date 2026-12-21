@@ -4,7 +4,7 @@
  * (The browser's real print dialog and a real laser/inkjet printer are NOT part of these tests – they check the page that is printed.)
  */
 import { test, expect, type Page } from '@playwright/test';
-import { billTotal, rs, login, newSession, waiterOrder, printer, printerB, openPrinterSetup, fillSlot, savePrinters, resetPrintersToBaseline, baselineBeforeAll } from '../support/helpers';
+import { billTotal, rs, login, newSession, waiterOrder, printer, printerB, openPrinterSetup, fillSlot, savePrinters, resetPrintersToBaseline, baselineBeforeAll, CLOUD } from '../support/helpers';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -87,7 +87,9 @@ test('a bill for the A4 browser printer opens as a clean A4 page with the items 
   await expect(doc).toContainText('E2E Kitchen');
   await expect(doc).toContainText('Bill No:');
   await expect(doc).toContainText('Masala Dosa');
-  await expect(doc).toContainText(`TOTAL:${rs(billTotal(42000))}`);   // everything open on T1: 2×Lassi + 3×Masala Dosa = ₹420 + 5% GST
+  // Everything open on T1 is billed. On a billing PC that is 2×Lassi + 3×Masala Dosa = ₹420 (+ 5% GST) because the printer specs 08 and 09 add
+  // orders to T1. Those specs are skipped on the cloud (it has no printer), so there only this spec's 2×Masala Dosa = ₹200 is open.
+  await expect(doc).toContainText(`TOTAL:${rs(billTotal(CLOUD ? 20000 : 42000))}`);
   await expect(doc).toContainText('CGST');
   expect(await popup.locator('style').allTextContents().then((t) => t.join(' '))).toContain('size: A4');
   await popup.close();

@@ -1,11 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
-import * as bcrypt from 'bcryptjs';
-import * as crypto from 'crypto';
-import type { SyncEntityType } from '@restrobill/shared';
 import { DatabaseService } from '../database/database.service';
 import { SafeStoreService } from './safe-store';
 import { applyDoc, resetColumnCache } from './apply-doc';
-import { openPinHash } from './pin-vault';
+import { ALL_SPECS } from './entities';
+import { openPinHash, unusablePinHash } from './pin-vault';
 
 /**
  * Tables that hold restaurant data owned by the safe store. Cleared before a
@@ -15,7 +13,10 @@ import { openPinHash } from './pin-vault';
  *
  * Children are listed before their parents.
  */
-const OWNED_TABLES = [
+export const OWNED_TABLES = [
+  'whatsapp_queue',
+  'print_jobs',
+  'printer_setup',
   'payment_audit',
   'payments',
   'bill_audit',
@@ -75,10 +76,10 @@ export class CloudRebuildService {
     // NOT NULL. So the PIN is put back as part of writing the user row - not
     // afterwards, or the row could not be written at all and everything that
     // points at that user would break.
-    const pinByUser = new Map<string, string>();
+    const pinByUser = new Map<string, { hash: string; changedAt: string | null }>();
     for (const p of pins) {
       // A wrong PIN_PEPPER must stop the cloud, not quietly lock out all staff.
-      pinByUser.set(p.userId, openPinHash(p.sealed, this.store.pinPepper));
+      pinByUser.set(p.userId, { hash: openPinHash(p.sealed, this.store.pinPepper), changedAt: p.pinChangedAt });
     }
 
     // Order of documents follows the order they were written, but a bill can
@@ -88,7 +89,7 @@ export class CloudRebuildService {
     this.db.transaction(() => {
       // Capture is off while rebuilding: these writes are what PostgreSQL
       // already has, so they must not be queued to be written back.
-      raw.prepare('UPDATE sync_flags SET paired=0 WHERE id=1').run();
+      raw.prepare('UPDATE sync_flags SET paired=0, cloud_primary=0 WHERE id=1').run();
 
       for (const t of OWNED_TABLES) {
         try {
@@ -103,17 +104,18 @@ export class CloudRebuildService {
         try {
           let doc = d.doc;
           if (d.type === 'user') {
-            const hash = pinByUser.get(d.id);
-            if (hash) {
+            const known = pinByUser.get(d.id);
+            const hash = known?.hash;
+            if (known) {
               report.pins += 1;
             } else {
               // No stored PIN: keep the staff member, but with a PIN nobody can
               // type. The owner gives them a new one in Admin.
               report.withoutPin.push(String(doc.name ?? d.id));
             }
-            doc = { ...doc, pin_hash: hash ?? unusablePinHash() };
+            doc = { ...doc, pin_hash: hash ?? unusablePinHash(), pin_changed_at: known?.changedAt ?? null };
           }
-          applyDoc(raw, d.type as SyncEntityType, d.id, doc);
+          applyDoc(raw, d.type, d.id, doc, ALL_SPECS);
           report.documents += 1;
         } catch (e) {
           report.skipped.push({ type: d.type, id: d.id, reason: (e as Error).message });
@@ -136,7 +138,7 @@ export class CloudRebuildService {
       // Everything in the working copy is already durable, so start the change
       // log clean and turn capture back on for real work.
       raw.prepare('DELETE FROM sync_outbox').run();
-      raw.prepare('UPDATE sync_flags SET paired=1 WHERE id=1').run();
+      raw.prepare('UPDATE sync_flags SET paired=1, cloud_primary=1 WHERE id=1').run();
     });
 
     if (report.skipped.length > 0) {
@@ -156,12 +158,4 @@ export class CloudRebuildService {
     );
     return report;
   }
-}
-
-/**
- * A real bcrypt hash of a random secret: valid in shape, so the login code
- * behaves normally, but no PIN anyone can type will ever match it.
- */
-function unusablePinHash(): string {
-  return bcrypt.hashSync(crypto.randomBytes(24).toString('hex'), 8);
 }

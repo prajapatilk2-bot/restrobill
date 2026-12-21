@@ -158,3 +158,19 @@ export async function baselineBeforeAll(browser: Browser): Promise<void> {
   await printerB.reset();
   await ctx.close();
 }
+
+/**
+ * True when the server under test runs as the CLOUD (RESTROBILL_ROLE=cloud). The cloud has no printer to reach: tickets for real
+ * printers go to the agent on the shop PC. Specs that need paper coming out of a printer are skipped there; the three-part
+ * tests in apps/server/test (cloud + shop PC + fake printer) cover printing through the agent.
+ */
+export const CLOUD = process.env.RESTROBILL_ROLE === 'cloud';
+
+/** On the cloud: the kitchen tickets that exist and are waiting for the shop PC's agent (nothing prints on the cloud itself). */
+export async function cloudKotJobs(request: import('@playwright/test').APIRequestContext): Promise<{ status: string; type: string }[]> {
+  const users = (await (await request.get('/api/auth/users')).json()) as { id: string; role: string }[];
+  const admin = users.find((u) => u.role === 'admin')!;
+  const login = (await (await request.post('/api/auth/login', { data: { userId: admin.id, pin: '4821' } })).json()) as { token: string };
+  const jobs = (await (await request.get('/api/print/jobs', { headers: { authorization: `Bearer ${login.token}` } })).json()) as { status: string; type: string }[];
+  return jobs.filter((j) => j.type === 'kot');
+}

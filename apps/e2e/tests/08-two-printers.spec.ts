@@ -2,7 +2,10 @@
  * Part 8 – two different printers: KOTs go to the Kitchen printer (A, 80 mm), bills go to the Bill printer (B, 58 mm).
  */
 import { test, expect } from '@playwright/test';
-import { login, newSession, waiterOrder, printer, printerB, openPrinterSetup, fillSlot, savePrinters, resetPrintersToBaseline } from '../support/helpers';
+import { login, newSession, waiterOrder, printer, printerB, openPrinterSetup, fillSlot, savePrinters, resetPrintersToBaseline, CLOUD } from '../support/helpers';
+
+// On the cloud: tickets on the kitchen and bill printers; on the cloud they go to the shop PC agent. Covered by apps/server/test/cloud-stage-c.test.js (cloud + shop PC + fake printer).
+test.skip(CLOUD, 'the cloud has no printer: tickets go to the shop PC agent');
 
 test.describe.configure({ mode: 'serial' });
 

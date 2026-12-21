@@ -315,3 +315,79 @@ reached – a cloud that cannot keep orders must not accept them.
 Section 13 is still unanswered, so stage B follows my recommended answers: **option 3**, **one cloud per restaurant**, **two bill series
 `C`/`L`** (your accountant has not been asked yet), and the **PIN secret**. Nothing here is hard to change *except* the bill series – if the
 accountant refuses two series, tell me before any real bill is made on the cloud.
+
+---
+
+## 16. Stage C – the PC standby copy and the print agent (what is built, what is proven, what is not)
+
+**In one line:** the shop PC keeps a current copy of the cloud's restaurant (so staff can log in on it with no internet), and an
+**agent** on that PC prints the cloud's kitchen tickets on the shop's printers – each ticket **at most once**.
+
+### 16.1 Pairing (owner, once)
+
+1. **Cloud** (Admin, *Shop PC*): press **Make a pairing code**. It shows a code like `K7QM-4XPD` (works once, for 15 minutes).
+2. **Shop PC** (Admin, *Shop PC*): type the cloud address, the code, and **the secret** (the same `PIN_PEPPER` you gave the cloud). Press **Pair this PC**.
+3. If the PC already has its own menu, tables or bills it **asks first** (tick the box) and saves a **backup** before the cloud's copy replaces them.
+4. The secret is checked **before anything is kept**: a wrong secret changes nothing.
+
+The PC connects **outward** over https; nothing is set up on the shop router. The owner can **remove a PC** on the cloud and it stops working at once.
+
+### 16.2 The copy
+
+The PC asks the cloud every few seconds "what changed since number N?" and applies it: menu, tables, staff, settings, orders, bills, payments.
+- **Staff PINs** arrive sealed with the secret and are opened on the PC, so **PIN login works on the PC with the cloud switched off**.
+- The PC keeps **its own printer settings** (Printer Setup and the old printer fields) – the cloud's are never copied over them.
+- **Bills made on a paired PC are numbered `INV-L-…`**, the cloud's are `INV-C-…`, so they can never clash. A PC that works alone keeps its old numbering.
+- **Pause copying** (for using the PC on its own): the cloud then does not overwrite what is done on the PC. Stage D will switch and merge by itself.
+
+### 16.3 The print agent: "at most once"
+
+A ticket is in one hand at a time. The order of steps is the whole safety:
+
+1. the agent asks for a ticket; the cloud **lends** it for 60 seconds (nothing sent yet)
+2. the agent gets it ready (finds the printer in **this PC's** Printer Setup)
+3. it writes **"started"** in its own ledger, then tells the cloud **"I am about to send"** and waits for the answer. The cloud answers only **after PostgreSQL has it**. No answer → **no sending**
+4. it sends, writes "finished", and tells the cloud (kept and retried until the cloud has heard it, even after a restart)
+
+| What goes wrong | What happens |
+|---|---|
+| Printer off / connection refused (**nothing was sent**) | goes back to the queue by itself after a short wait; prints once when the printer is back |
+| Agent loses the ticket **before** "about to send" | the loan runs out; given to someone else (nothing was sent) |
+| PC switched off **after** "about to send" | **"CHECK THIS ONE"**: a person looks at the printer and presses *Print again* only if it is missing. **Never printed a second time by itself** |
+| Two agents ask at once | only one gets it; the other is refused if it tries to send |
+| Cloud replaced while a ticket waits | the ticket was already in PostgreSQL; it prints after the cloud is back |
+
+When it cannot be sure, it asks a person rather than printing twice (a wasted ticket is cheap; a double kitchen order is not). WhatsApp messages follow the same rules and are sent from the PC's own WhatsApp.
+
+### 16.4 What the tests proved (real processes: cloud + PostgreSQL, PC + SQLite, fake network printer)
+
+`apps/server/test/cloud-stage-c.test.js` – 11 tests:
+
+| Check | Result |
+|---|---|
+| The PC copies the cloud's menu; a price change on the cloud reaches the PC by itself | PASSED |
+| **PIN login on the PC with the cloud switched off** (right PIN in, wrong PIN and default `0000` out, no first-run wizard) | PASSED |
+| A wrong secret is refused and **changes nothing**; a pairing code works only once | PASSED |
+| A PC with its own menu is only replaced after confirmation, with a backup first | PASSED |
+| **An order made on the cloud prints ONE ticket** on the shop printer through the agent (waited for a second copy: none) | PASSED |
+| Two agents asking at the same moment: one gets the ticket, the other cannot send it | PASSED |
+| An agent that goes quiet after "about to send": the ticket is **"check this one"**, not reprinted by itself; the red banner shows it; after a person presses *Print again* it prints **once** | PASSED |
+| A PC switched off in the middle reports "check this one" when it comes back; nothing printed | PASSED |
+| Printer switched off: retried by itself, ticket still comes out **exactly once** | PASSED |
+| Cloud replaced while a ticket waits: the ticket survives and prints once | PASSED |
+| WhatsApp message queued by the cloud is handed out once and recorded as sent | PASSED (the *protocol*; see below) |
+| Only an admin can make a code; a removed PC is refused at once; the PC's own routes do not exist on the cloud | PASSED |
+
+### 16.5 NOT tested / known limits (said plainly)
+
+- **A real printer, the real Windows print spooler, Bluetooth/COM printers**: only a fake *network* printer was used. The "was anything sent?" rules for Windows and serial printers are written from the code, not tried on hardware.
+- **Real WhatsApp**: no message was really sent. Only the cloud's queue and the hand-over rules were tested.
+- **Real Neon and Render** (wake-up delays, TLS, limits) and **speed** with real internet delay: stage E, with the owner.
+- **The agent keeps the database awake.** It asks the cloud every 2 seconds, so a free Neon database will not go to sleep while the shop PC is on. Neon's free plan has a monthly allowance of awake hours; whether it lasts a whole month must be checked in stage E, and the answer may be "use the paid plan" or "let the agent rest outside opening hours".
+- **A lost "about to send" answer** (the cloud wrote it, the reply was lost on the way): the agent does not print, the ticket later shows "check this one" although nothing came out. Rare, and it errs on the safe side.
+- **Emergency use is manual in this stage.** Screens do not switch to the PC by themselves, there is no offline order queue in the phone, and what is done on the PC during an outage is not uploaded back. That is stage D.
+- The agent's order of steps was tested with a **fake printer that can only fail by being off**; a printer that fails halfway through a ticket was not simulated.
+
+### 16.6 Also fixed in this stage (it belongs to stage B)
+
+After a **cloud restart** the first-run wizard / "change your PIN" screen would have come back for an admin who had already changed the default PIN, because the "PIN already changed" marker was not kept. It travels with the sealed PIN now, and the stage B restart test checks for it. (I found it by reading the code while building the PC side, not from a failing test.)
