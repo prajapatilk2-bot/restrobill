@@ -127,7 +127,11 @@ export class PermissionsService implements OnApplicationBootstrap {
 
   // ─── the check in front of every action ────────────────────────────────────
 
-  async authorize(req: AuthorizedRequest, key: string, ctx: LimitCtx = {}): Promise<void> {
+  /**
+   * @param force makes this action need an approval even when the owner set no rule for it (the KOT change policy uses
+   *   this: "a manager's PIN is needed to take an item off an order the kitchen already has").
+   */
+  async authorize(req: AuthorizedRequest, key: string, ctx: LimitCtx = {}, force?: ApprovalMode): Promise<void> {
     const me = this.accessOf(req.user.sub);
     if (!me) throw new UnauthorizedException('This person is not active any more. Please log in again.');
     const label = permissionDef(key)?.label ?? key;
@@ -137,10 +141,10 @@ export class PermissionsService implements OnApplicationBootstrap {
     const over = !withinLimit(g, ctx);
     const rule = this.rules()[key];
     const approverKey = rule?.approver || DEFAULT_APPROVER;
-    const ruleApplies = !!rule && rule.mode !== 'none' && !me.grants[approverKey]?.allow;
+    const ruleApplies = ((!!rule && rule.mode !== 'none') || !!force) && !me.grants[approverKey]?.allow;
     if (!over && !ruleApplies) return;
 
-    const mode: ApprovalMode = ruleApplies ? rule.mode : 'pin';
+    const mode: ApprovalMode = force ?? (ruleApplies && rule ? rule.mode : 'pin');
     const qualifies = (a: Access): boolean => a.userId !== me.userId && !!a.grants[approverKey]?.allow && !!a.grants[key]?.allow && withinLimit(a.grants[key], ctx);
 
     const need = (message: string): ForbiddenException =>

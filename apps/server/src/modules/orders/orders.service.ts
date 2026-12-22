@@ -17,7 +17,7 @@ import type { Order, OrderItem, OrderItemAddon, OrderType } from '@restrobill/sh
 interface OrderRow {
   id: string; table_id: string | null; order_type: string; status: string;
   waiter_user_id: string; customer_name: string | null; customer_mobile: string | null;
-  idempotency_key: string; notes: string | null;
+  idempotency_key: string; notes: string | null; covers: number;
   created_at: string; updated_at: string; device_id: string;
 }
 interface OrderItemRow {
@@ -25,6 +25,7 @@ interface OrderItemRow {
   menu_item_price: number; variant_id: string | null; variant_name: string | null;
   variant_price_delta: number; quantity: number; instructions: string | null;
   cgst_rate: number; sgst_rate: number; cancelled_at: string | null;
+  course: number; priority: number;
   created_at: string; device_id: string;
 }
 interface OrderItemAddonRow {
@@ -43,6 +44,10 @@ export interface AddItemInput {
   instructions?: string;
   cgstRate: number;
   sgstRate: number;
+  /** 1 = starters, 2 = main, 3 = sweet (0 = not set) */
+  course?: number;
+  /** send this one to the kitchen first */
+  priority?: boolean;
   addons?: { addonId: string; addonName: string; addonPrice: number; quantity: number }[];
 }
 
@@ -54,6 +59,8 @@ export interface PlaceOrderInput {
   customerName?: string;
   customerMobile?: string;
   notes?: string;
+  /** how many people are eating */
+  covers?: number;
   items: AddItemInput[];
 }
 
@@ -96,13 +103,14 @@ export class OrdersService {
       this.db.raw
         .prepare(
           `INSERT INTO orders(id,table_id,order_type,status,waiter_user_id,
-            customer_name,customer_mobile,idempotency_key,notes,created_at,updated_at,device_id)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+            customer_name,customer_mobile,idempotency_key,notes,covers,created_at,updated_at,device_id)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           orderId, input.tableId ?? null, input.orderType, 'placed',
           input.waiterUserId, input.customerName ?? null, input.customerMobile ?? null,
-          input.idempotencyKey, input.notes ?? null, now, now, this.db.deviceId,
+          input.idempotencyKey, input.notes ?? null, Math.max(0, Math.min(99, Math.round(input.covers ?? 0))),
+          now, now, this.db.deviceId,
         );
 
       this.insertOrderItems(orderId, input.items, now);
@@ -153,7 +161,7 @@ export class OrdersService {
 
   // ─── Cancel items ─────────────────────────────────────────────────────────
 
-  cancelItems(orderId: string, itemIds: string[]): Order {
+  cancelItems(orderId: string, itemIds: string[], reason?: string): Order {
     const order = this.getOrder(orderId);
     if (order.status !== 'placed') {
       throw new ConflictException(`Cannot cancel items in status '${order.status}'`);
@@ -181,7 +189,7 @@ export class OrdersService {
           .run(now, itemId, orderId);
       }
       this.db.raw.prepare(`UPDATE orders SET updated_at=? WHERE id=?`).run(now, orderId);
-      this.events.emit('order.item_cancelled', { orderId, orderItemIds: itemIds });
+      this.events.emit('order.item_cancelled', { orderId, orderItemIds: itemIds, reason: reason?.trim() || undefined });
     });
 
     return this.getOrder(orderId);
@@ -247,10 +255,14 @@ export class OrdersService {
     return this.mapOrder(row);
   }
 
-  listOrders(status?: string): Order[] {
-    const rows = status
-      ? (this.db.raw.prepare<[string], OrderRow>('SELECT * FROM orders WHERE status=? ORDER BY created_at DESC').all(status) as OrderRow[])
-      : (this.db.raw.prepare<[], OrderRow>('SELECT * FROM orders ORDER BY created_at DESC LIMIT 200').all() as OrderRow[]);
+  listOrders(status?: string, waiterUserId?: string): Order[] {
+    const where: string[] = [];
+    const args: string[] = [];
+    if (status) { where.push('status = ?'); args.push(status); }
+    // a waiter's own running orders, so they can see what they took and ask for a change
+    if (waiterUserId) { where.push('waiter_user_id = ?'); args.push(waiterUserId); }
+    const sql = `SELECT * FROM orders${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT 200`;
+    const rows = this.db.raw.prepare(sql).all(...args) as OrderRow[];
     return rows.map((r) => this.mapOrder(r));
   }
 
@@ -279,14 +291,16 @@ export class OrdersService {
         .prepare(
           `INSERT INTO order_items(id,order_id,menu_item_id,menu_item_name,menu_item_price,
             variant_id,variant_name,variant_price_delta,quantity,instructions,
-            cgst_rate,sgst_rate,created_at,device_id)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            cgst_rate,sgst_rate,course,priority,created_at,device_id)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           itemId, orderId, item.menuItemId, item.menuItemName, item.menuItemPrice,
           item.variantId ?? null, item.variantName ?? null, item.variantPriceDelta ?? 0,
           item.quantity, item.instructions ?? null,
-          item.cgstRate, item.sgstRate, now, this.db.deviceId,
+          item.cgstRate, item.sgstRate,
+          Math.max(0, Math.min(9, Math.round(item.course ?? 0))), item.priority ? 1 : 0,
+          now, this.db.deviceId,
         );
 
       for (const addon of item.addons ?? []) {
@@ -325,6 +339,7 @@ export class OrdersService {
       customerMobile: row.customer_mobile,
       idempotencyKey: row.idempotency_key,
       notes: row.notes,
+      covers: row.covers ?? 0,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       deviceId: row.device_id,
@@ -357,6 +372,8 @@ export class OrdersService {
         unitPrice: r.menu_item_price + r.variant_price_delta,
         quantity: r.quantity,
         instructions: r.instructions,
+        course: r.course ?? 0,
+        priority: (r.priority ?? 0) === 1,
         cgstRate: r.cgst_rate,
         sgstRate: r.sgst_rate,
         cancelledAt: r.cancelled_at,

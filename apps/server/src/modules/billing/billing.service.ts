@@ -14,7 +14,9 @@ import { SettingsService } from '../settings/settings.service';
 import { PrintingService } from '../printing/printing.service';
 import { OrdersService } from '../orders/orders.service';
 import { formatMoney } from '../printing/ticket';
-import { applyOffers, calculateBill, type BillMathResult, type Offer, type OfferResult } from '@restrobill/shared';
+import { activeUpi, applyOffers, calculateBill, upiPayUrl, type BillMathResult, type Offer, type OfferResult } from '@restrobill/shared';
+import * as QRCode from 'qrcode';
+import { BrandingService } from '../catalog/branding.service';
 import type { Bill, BillItem, Payment, DiscountType } from '@restrobill/shared';
 import { BillingConfigService } from '../catalog/billing-config.service';
 
@@ -117,6 +119,7 @@ export class BillingService {
     private readonly printing: PrintingService,
     private readonly orders: OrdersService,
     private readonly config: BillingConfigService,
+    private readonly branding: BrandingService,
   ) {}
 
   // ─── Create (finalized immediately) ──────────────────────────────────────
@@ -603,7 +606,60 @@ export class BillingService {
 
   async printBill(billId: string, isReprint = false): Promise<void> {
     const bill = this.getBill(billId);
-    await this.printing.queueDoc('bill', 'bill', billId, { kind: 'bill', shop: this.printing.shop(), bill, reprint: isReprint });
+    const shop = this.printing.shop();
+    const layout = shop.billLayout;
+    const extra = this.printExtra(bill);
+    // a QR for exactly this amount, so the guest never types the sum
+    const upiQr = await this.billQr(bill);
+
+    const copies: ('customer' | 'internal')[] = layout?.internalEnabled ? ['customer', 'internal'] : ['customer'];
+    for (const copy of copies) {
+      await this.printing.queueDoc('bill', 'bill', billId, {
+        kind: 'bill', shop, bill, reprint: isReprint, copy, upiQr, extra,
+      });
+    }
+  }
+
+  /** What the printed bill says about the order behind it: kind of order, waiter, covers. */
+  printExtra(bill: Bill): { orderTypeName?: string; waiterName?: string; waiterCode?: string; covers?: number; offerNames?: string } {
+    const row = this.db.raw
+      .prepare<[string], { waiter_name: string | null; staff_code: string | null; covers: number }>(
+        `SELECT u.name waiter_name, u.staff_code, o.covers
+           FROM bill_items bi
+           JOIN order_items oi ON oi.id = bi.order_item_id
+           JOIN orders o ON o.id = oi.order_id
+           LEFT JOIN users u ON u.id = o.waiter_user_id
+          WHERE bi.bill_id = ?
+          LIMIT 1`,
+      )
+      .get(bill.id) as { waiter_name: string | null; staff_code: string | null; covers: number } | undefined;
+    return {
+      orderTypeName: this.config.orderType(bill.orderType)?.name ?? bill.orderType,
+      waiterName: row?.waiter_name ?? undefined,
+      waiterCode: row?.staff_code ?? undefined,
+      covers: row?.covers ?? 0,
+      offerNames: bill.offerNames || undefined,
+    };
+  }
+
+  /** The UPI QR printed on the bill, for the exact amount still to pay. Nothing is printed when UPI is off. */
+  private async billQr(bill: Bill): Promise<string | null> {
+    const upi = this.branding.upi();
+    if (!upi.enabled || !upi.printQr) return null;
+    const active = activeUpi(upi);
+    if (!active) return null;
+    const due = Math.max(0, bill.grandTotal - bill.payments.filter((p) => p.status === 'confirmed').reduce((t, p) => t + p.amount, 0));
+    if (due <= 0) return null;
+    try {
+      const url = upiPayUrl({
+        id: active.id, name: active.name || this.printing.shop().restaurantName,
+        amountPaise: due, note: `Bill ${bill.billNumber}`, ref: `RB-${bill.billNumber}`,
+      });
+      return await QRCode.toDataURL(url, { errorCorrectionLevel: 'M', width: 300, margin: 1 });
+    } catch (err) {
+      this.logger.warn(`The UPI QR could not be made (${(err as Error).message}); the bill prints without it.`);
+      return null;
+    }
   }
 
   // ─── Queries ──────────────────────────────────────────────────────────────

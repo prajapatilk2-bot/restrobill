@@ -161,7 +161,7 @@ export class AgentService implements OnModuleInit, OnModuleDestroy {
   private async doPrint(job: LeasedJob): Promise<void> {
     let prepared: { slot: import('@restrobill/shared').PrinterSlot; bytes: Buffer };
     try {
-      prepared = this.printing.prepareForAgent(job.slot ?? null, job.doc);
+      prepared = await this.printing.prepareForAgent(job.slot ?? null, job.doc);
     } catch (e) {
       // nothing has been sent
       const plain = e instanceof PrintError ? e.plain : `This ticket could not be prepared (${(e as Error).message}).`;

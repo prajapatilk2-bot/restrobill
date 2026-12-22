@@ -1,7 +1,7 @@
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import * as crypto from 'crypto';
 import {
-  charsPerLine, dotsAcross, validatePrinterSetup,
+  activeUpi, charsPerLine, dotsAcross, validatePrinterSetup,
   type PrinterSlot, type PrintJob, type PrintHealth, type PrintProblem,
 } from '@restrobill/shared';
 import { DatabaseService } from '../../database/database.service';
@@ -9,7 +9,9 @@ import { EventsService } from '../events/events.service';
 import { SettingsService } from '../settings/settings.service';
 import { PrinterSetupService } from './printer-setup.service';
 import { isCloud } from '../../cloud/role';
-import { buildLines, type PrintDoc, type ShopInfo } from './ticket';
+import { buildLines, type PrintDoc, type ShopInfo, type TicketLine } from './ticket';
+import { bitmapToEscPos, decodePicture, type Bitmap } from './picture';
+import { BrandingService } from '../catalog/branding.service';
 import { linesToEscPos } from './escpos';
 import { linesToRaster } from './raster';
 import {
@@ -42,12 +44,15 @@ export class PrintingService {
   private readonly logger = new Logger(PrintingService.name);
   private retryInterval: ReturnType<typeof setInterval> | null = null;
   private readonly inFlight = new Set<string>();
+  /** pictures already turned into dots (the logo, mostly) */
+  private readonly pictureCache = new Map<string, Bitmap>();
 
   constructor(
     private readonly db: DatabaseService,
     private readonly events: EventsService,
     private readonly settings: SettingsService,
     private readonly setup: PrinterSetupService,
+    private readonly branding: BrandingService,
   ) {}
 
   onModuleInit(): void {
@@ -63,7 +68,26 @@ export class PrintingService {
 
   shop(): ShopInfo {
     const s = this.settings.get();
-    return { restaurantName: s.restaurantName, address: s.address, phone: s.phone, gstin: s.gstin, upiId: s.upiId, timezone: s.timezone };
+    const b = this.branding.all();
+    const upi = activeUpi(b.upi);
+    return {
+      // the business profile is what the owner typed in Admin; Settings is used only where a field was left empty
+      restaurantName: b.profile.name || s.restaurantName,
+      address: b.profile.address || s.address,
+      phone: b.profile.phone || s.phone,
+      gstin: b.profile.gstin || s.gstin,
+      upiId: upi?.id || s.upiId,
+      timezone: s.timezone,
+      profile: {
+        ...b.profile,
+        name: b.profile.name || s.restaurantName,
+        address: b.profile.address || s.address,
+        phone: b.profile.phone || s.phone,
+        gstin: b.profile.gstin || s.gstin,
+      },
+      billLayout: b.billLayout,
+      kotLayout: b.kotLayout,
+    };
   }
 
   // ─── Queue a document ─────────────────────────────────────────────────────
@@ -128,7 +152,7 @@ export class PrintingService {
 
       this.db.raw.prepare(`UPDATE print_jobs SET status='printing', attempts=attempts+1, label=? WHERE id=?`).run(r.label, jobId);
       try {
-        const bytes = this.renderBytes(job, r.slot);
+        const bytes = await this.renderBytes(job, r.slot);
         await sendBytes(r.slot, bytes);
         this.finish(job, r.label);
       } catch (err) {
@@ -150,7 +174,7 @@ export class PrintingService {
     this.logger.log(`Print job done: ${job.id}`);
   }
 
-  private renderBytes(job: PrintJobRow, slot: PrinterSlot): Buffer {
+  private async renderBytes(job: PrintJobRow, slot: PrinterSlot): Promise<Buffer> {
     const payload = JSON.parse(job.payload) as JobPayload;
     if (!payload.doc) {
       if (payload._bytes) return Buffer.from(payload._bytes, 'base64');
@@ -159,14 +183,49 @@ export class PrintingService {
     return this.docToBytes(payload.doc, slot);
   }
 
-  /** The ticket as bytes for a thermal printer (normal text, or as a picture). */
-  docToBytes(doc: PrintDoc, slot: PrinterSlot): Buffer {
+  /**
+   * The ticket as bytes for a thermal printer (normal text, or the whole ticket as a picture).
+   * Pictures inside the ticket — the shop's logo, a UPI QR — are turned into dots here. A picture that can not be read
+   * is left out and the rest of the ticket still prints: paper with no logo is better than no bill at all.
+   */
+  async docToBytes(doc: PrintDoc, slot: PrinterSlot): Promise<Buffer> {
     const paper = slot.paper === 'a4' ? '80' : slot.paper;
     const chars = charsPerLine(paper);
-    if (slot.printStyle === 'picture') {
-      return linesToRaster(buildLines(doc, chars, false), { dots: dotsAcross(paper), chars }).bytes;
+    const asPicture = slot.printStyle === 'picture';
+    const lines = buildLines(doc, chars, asPicture ? false : slot.rupeeAsRs);
+    const maps = await this.decodePictures(lines, dotsAcross(paper));
+    if (asPicture) {
+      return linesToRaster(lines, { dots: dotsAcross(paper), chars, pictures: maps.bitmaps }).bytes;
     }
-    return linesToEscPos(buildLines(doc, chars, slot.rupeeAsRs), { width: chars, codePage: slot.codePage });
+    return linesToEscPos(lines, { width: chars, codePage: slot.codePage, pictures: maps.bytes });
+  }
+
+  /** Every picture in the ticket, as dots. Remembered by picture + width, because a logo hardly ever changes. */
+  private async decodePictures(lines: TicketLine[], dots: number): Promise<{ bitmaps: Map<string, Bitmap>; bytes: Map<string, Buffer> }> {
+    const bitmaps = new Map<string, Bitmap>();
+    const bytes = new Map<string, Buffer>();
+    for (const l of lines) {
+      if (l.t !== 'image' || bitmaps.has(l.png)) continue;
+      const want = Math.min(l.dots, dots);
+      const key = `${want}:${l.png.length}:${l.png.slice(-40)}`;
+      let bm = this.pictureCache.get(key);
+      if (!bm) {
+        try {
+          bm = (await decodePicture(l.png, want)) ?? undefined;
+        } catch (err) {
+          this.logger.warn(`A picture could not be printed (${(err as Error).message}); the ticket prints without it.`);
+        }
+        if (bm) {
+          if (this.pictureCache.size > 8) this.pictureCache.clear();
+          this.pictureCache.set(key, bm);
+        }
+      }
+      if (bm) {
+        bitmaps.set(l.png, bm);
+        bytes.set(l.png, bitmapToEscPos(bm, l.align ?? 'center'));
+      }
+    }
+    return { bitmaps, bytes };
   }
 
   // ─── For the print agent: a ticket that the cloud made ────────────────────
@@ -175,7 +234,7 @@ export class PrintingService {
    * Gets a cloud ticket ready for THIS PC's printer. Nothing is sent yet; if this throws, nothing was printed.
    * The printer is looked up in THIS PC's Printer Setup (the cloud cannot see the shop's printers).
    */
-  prepareForAgent(slotKey: string | null, doc: unknown): { slot: PrinterSlot; label: string; bytes: Buffer } {
+  async prepareForAgent(slotKey: string | null, doc: unknown): Promise<{ slot: PrinterSlot; label: string; bytes: Buffer }> {
     const r = this.setup.resolve(slotKey ?? 'kitchen');
     if (r.slot.connection === 'browser' || r.slot.connection === 'screen') {
       throw new PrintError(
@@ -184,7 +243,7 @@ export class PrintingService {
       );
     }
     if (!doc || typeof doc !== 'object') throw new PrintError('This ticket has no content to print.', false);
-    return { slot: r.slot, label: r.label, bytes: this.docToBytes(doc as PrintDoc, r.slot) };
+    return { slot: r.slot, label: r.label, bytes: await this.docToBytes(doc as PrintDoc, r.slot) };
   }
 
   /** Sends the prepared bytes. Throws PrintError; `maybeSent` says whether anything could have reached the printer. */
@@ -225,7 +284,7 @@ export class PrintingService {
       return { ok: true, mode: 'browser', jobId: id, message: 'A test page is ready. A print window opens on this screen — choose your printer there.' };
     }
     try {
-      await sendBytes(slot, this.docToBytes(doc, slot));
+      await sendBytes(slot, await this.docToBytes(doc, slot));
       return { ok: true, mode: 'printer', message: 'Printed. Look at the paper: the line check, the rupee lines and the cut.' };
     } catch (err) {
       const plain = err instanceof PrintError ? err.plain : (err as Error).message;

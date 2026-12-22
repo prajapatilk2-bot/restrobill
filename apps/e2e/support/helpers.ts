@@ -41,7 +41,7 @@ export function createPrinter(controlPort: number) {
     /** All KOT numbers printed so far (original KOTs only, not reprints), in print order. */
     async kotNumbers(): Promise<number[]> {
       return (await self.history())
-        .filter((j) => /--- KOT ---|CANCEL KOT/.test(j.text) && !/REPRINT/.test(j.text))
+        .filter((j) => /--- KOT ---|UPDATE KOT|CANCEL KOT/.test(j.text) && !/REPRINT/.test(j.text))
         .map((j) => Number(/KOT #(\d+)/.exec(j.text)?.[1]));
     },
   };

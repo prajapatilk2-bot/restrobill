@@ -46,6 +46,8 @@ export interface OrderItemAddedPayload {
 export interface OrderItemCancelledPayload {
   orderId: UUID;
   orderItemIds: UUID[];
+  /** why it was taken off: printed on the CANCEL KOT and shown on the kitchen screen */
+  reason?: string;
 }
 
 export interface KotCreatedPayload {

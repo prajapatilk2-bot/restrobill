@@ -51,6 +51,7 @@ jobs:
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_stagee"
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_core1"
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_core2"
+          psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_core3"
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -118,3 +119,11 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://rb@127.0.0.1:5432/rb_core2
         run: pnpm --filter @restrobill/server exec node --test --test-concurrency=1 test/core-phase-2.test.js
+
+      # Core phase 3: the shop's look, the kitchen ticket and the UPI ids reach the shop PC, and a waiter's request
+      # made during an emergency is handed back exactly once; plus the update from phase 2 and the rule checks.
+      - name: Run the look, kitchen ticket and UPI tests with the cloud (core phase 3)
+        timeout-minutes: 15
+        env:
+          TEST_DATABASE_URL: postgres://rb@127.0.0.1:5432/rb_core3
+        run: pnpm --filter @restrobill/server exec node --test --test-concurrency=1 test/core-phase-3.test.js

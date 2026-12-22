@@ -53,7 +53,7 @@ test('a KOT for a browser printer waits in the Print Queue; "Print now" opens a 
   const doc = popup.getByTestId('print-document');
   await expect(doc).toHaveAttribute('data-paper', '80');
   await expect(doc).toContainText(/KOT #\d+/);
-  await expect(doc).toContainText('2× Masala Dosa');
+  await expect(doc).toContainText('2x Masala Dosa');
   await expect(doc).toContainText('T1');
   await expect(doc).toContainText('Ravi');
   expect(await popup.locator('style').allTextContents().then((t) => t.join(' '))).toContain('size: 80mm auto');
@@ -89,7 +89,9 @@ test('a bill for the A4 browser printer opens as a clean A4 page with the items 
   await expect(doc).toContainText('Masala Dosa');
   // Everything open on T1 is billed. On a billing PC that is 2×Lassi + 3×Masala Dosa = ₹420 (+ 5% GST) because the printer specs 08 and 09 add
   // orders to T1. Those specs are skipped on the cloud (it has no printer), so there only this spec's 2×Masala Dosa = ₹200 is open.
-  await expect(doc).toContainText(`TOTAL:${rs(billTotal(CLOUD ? 20000 : 42000))}`);
+  // the page is the printer's own layout, so the amount sits at the right-hand edge of the line
+  const total = rs(billTotal(CLOUD ? 20000 : 42000));                   // e.g. ₹441.00
+  await expect(doc).toContainText(new RegExp(`TOTAL:\\s*${total.replace('.', '\\.')}`));
   await expect(doc).toContainText('CGST');
   expect(await popup.locator('style').allTextContents().then((t) => t.join(' '))).toContain('size: A4');
   await popup.close();

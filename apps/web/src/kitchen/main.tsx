@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { kotLabel } from '@restrobill/shared';
+import { courseName, kotLabel } from '@restrobill/shared';
 import { createRoot } from 'react-dom/client';
 import { FailoverBar } from '../components/FailoverBar';
 import { ApprovalPrompt, NewPinGate } from '../components/ApprovalPrompt';
@@ -28,24 +28,34 @@ function KotCard({ k, onReady, busy }: { k: KotTicket; onReady: () => void; busy
     <div
       data-testid="kitchen-card"
       data-kot={k.kotNumber}
-      className={`rounded-xl border-2 p-4 bg-white shadow-sm flex flex-col ${k.isCancel ? 'border-red-500 bg-red-50' : mins >= 15 ? 'border-amber-400' : 'border-gray-200'}`}
+      data-kind={k.isCancel ? 'cancel' : k.isUpdate ? 'update' : 'new'}
+      className={`rounded-xl border-2 p-4 bg-white shadow-sm flex flex-col ${k.isCancel ? 'border-red-500 bg-red-50' : k.isUpdate ? 'border-blue-500 bg-blue-50' : mins >= 15 ? 'border-amber-400' : 'border-gray-200'}`}
     >
       <div className="flex items-start justify-between">
         <div>
           <div className="text-2xl font-extrabold">KOT #{kotLabel(k)}</div>
-          <div className="text-lg font-semibold">{k.tableName ?? 'TAKEAWAY'}</div>
+          <div className="text-lg font-semibold">
+            {k.tableName ?? 'TAKEAWAY'}
+            {k.covers > 0 && <span className="text-sm font-normal text-gray-600"> · {k.covers} people</span>}
+          </div>
         </div>
         <div className="text-right text-sm text-gray-500">
           <div>{new Date(k.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</div>
           <div>{mins} min ago</div>
-          <div>{k.waiterName}</div>
+          <div>{k.waiterCode ? `${k.waiterCode} · ` : ''}{k.waiterName}</div>
         </div>
       </div>
-      {k.isCancel && <div className="mt-2 text-red-700 font-bold uppercase tracking-wide">⛔ Cancelled — do NOT make</div>}
+      {k.isCancel && <div className="mt-2 text-red-700 font-bold uppercase tracking-wide" data-testid="kitchen-cancelled">⛔ Cancelled — do NOT make</div>}
+      {k.isUpdate && !k.isCancel && <div className="mt-2 text-blue-700 font-bold uppercase tracking-wide" data-testid="kitchen-updated">➕ Updated — these items are extra</div>}
+      {k.reason && <div className="mt-1 text-sm font-medium text-gray-700" data-testid="kitchen-reason">Reason: {k.reason}</div>}
       <ul className="mt-3 space-y-1 flex-1">
-        {k.items.map((i) => (
+        {[...k.items].sort((a, b) => Number(b.priority) - Number(a.priority) || (a.course || 9) - (b.course || 9)).map((i) => (
           <li key={i.id} className={k.isCancel ? 'line-through text-red-700' : ''}>
-            <span className="text-xl font-bold">{i.quantity}× {i.itemName}{i.variantName ? ` (${i.variantName})` : ''}</span>
+            <span className="text-xl font-bold">
+              {i.priority && <span className="text-red-600" title="Urgent">! </span>}
+              {i.quantity}× {i.itemName}{i.variantName ? ` (${i.variantName})` : ''}
+            </span>
+            {i.course > 0 && <span className="ml-2 text-xs uppercase text-gray-500">{courseName(i.course)}</span>}
             {i.instructions && <div className="text-sm text-gray-600">› {i.instructions}</div>}
             {i.addons.map((a, n) => <div key={n} className="text-sm text-gray-600">+ {a.qty}× {a.name}</div>)}
           </li>

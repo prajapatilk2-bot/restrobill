@@ -839,4 +839,48 @@ export const ALL_MIGRATIONS: Migration[] = [
       ])}
     `,
   },
+
+  // ── Phase 3: branding, bill design, KOT and UPI ───────────────────────────────────────────────────────────────────
+  {
+    name: '010_branding_kot',
+    sql: `
+      -- The kitchen ticket as kitchens expect it: whose order, for how many people, which course, and whether the
+      -- ticket adds items or takes them away. Old rows get sensible values, so nothing breaks.
+      ALTER TABLE orders      ADD COLUMN covers       INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE order_items ADD COLUMN course       INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE order_items ADD COLUMN priority     INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE kots        ADD COLUMN is_update    INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE kots        ADD COLUMN reason       TEXT;
+      ALTER TABLE kot_items   ADD COLUMN course       INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE kot_items   ADD COLUMN priority     INTEGER NOT NULL DEFAULT 0;
+      -- a short code for each person, printed on the KOT ("R1" for Ravi)
+      ALTER TABLE users       ADD COLUMN staff_code   TEXT NOT NULL DEFAULT '';
+
+      -- A waiter asking for a change to an order the kitchen already has.
+      CREATE TABLE IF NOT EXISTS kot_change_requests (
+        id            TEXT PRIMARY KEY,
+        order_id      TEXT NOT NULL REFERENCES orders(id),
+        order_item_id TEXT REFERENCES order_items(id),
+        kind          TEXT NOT NULL,                 -- 'cancel' or 'note'
+        reason        TEXT NOT NULL,
+        note          TEXT,
+        status        TEXT NOT NULL DEFAULT 'pending', -- pending | done | refused
+        requested_by  TEXT NOT NULL REFERENCES users(id),
+        decided_by    TEXT REFERENCES users(id),
+        decided_at    TEXT,
+        decision_note TEXT,
+        created_at    TEXT NOT NULL,
+        device_id     TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_kcr_status ON kot_change_requests(status, created_at);
+
+      -- How many UPI payments in a row did not come, so the POS can offer the backup id.
+      INSERT OR IGNORE INTO app_config(id, value, updated_at, device_id)
+        VALUES('upi.failures', '0', datetime('now'), '');
+
+      ${coreTriggers([
+        { table: 'kot_change_requests', entity: 'kot_change_request' },
+      ])}
+    `,
+  },
 ];

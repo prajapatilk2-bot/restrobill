@@ -29,6 +29,11 @@ export const CORE_ENTITIES: readonly CoreEntity[] = [
   { type: 'offer', table: 'offers', merge: 'edit', label: 'offer' },
   { type: 'offer_usage', table: 'offer_usages', merge: 'append', label: 'use of an offer' },
   { type: 'cash_day', table: 'cash_days', merge: 'edit', label: 'day-end cash count' },
+  // phase 3
+  {
+    type: 'kot_change_request', table: 'kot_change_requests', merge: 'once', label: 'waiter request to change an order',
+    status: { column: 'status', open: 'pending', fill: ['decided_by', 'decided_at', 'decision_note'] },
+  },
 ];
 
 /** Rows that belong to another record and travel with it (the parent's id is the document's id). */

@@ -57,7 +57,8 @@ test('item 8 – cancel an item: a CANCEL KOT prints; reprint a KOT: a REPRINT p
 
   // cancel the Paneer Tikka (asks "Yes, cancel" first)
   await page.getByRole('button', { name: 'Cancel item Paneer Tikka' }).click();
-  await page.getByRole('button', { name: 'Yes, cancel' }).click();
+  await page.getByTestId('cancel-reason').fill('Guest changed the order');
+  await page.getByTestId('cancel-item-confirm').click();
   await expect(page.getByText(/CANCEL KOT sent/)).toBeVisible();
   if (CLOUD) {
     // nothing prints on the cloud itself: the CANCEL ticket is kept for the shop PC's agent (the third kitchen ticket)
@@ -144,7 +145,7 @@ test('cash part payment, then item 2 – UPI "Payment received" with a reference
   await expect(qr).toBeVisible();
   await expect.poll(() => qr.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(50);
   await expect(page.getByText(`Amount to receive: ${rs(total - 10000)}`)).toBeVisible();
-  await expect(page.getByText('QR does NOT auto-confirm')).toBeVisible();
+  await expect(page.getByText(/A QR only asks for money/)).toBeVisible();
   await expect(page.getByText('✓ Fully Paid')).toHaveCount(0); // the QR alone does not pay the bill
   await page.getByLabel('UPI reference').fill('UTR-E2E-0001');
   await page.getByRole('button', { name: '✓ Payment received (UPI)' }).click();

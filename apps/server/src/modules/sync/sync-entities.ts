@@ -23,7 +23,7 @@ const BASE_BUILDERS: Record<SyncEntityType, (db: Db, id: string) => Doc | null> 
   settings: (db) => one(db, 'SELECT * FROM restaurant_settings WHERE id = 1') ?? null,
 
   user: (db, id) =>
-    one(db, 'SELECT id, name, role, is_active, phone, role_id, is_waiter, overrides, created_at, updated_at, device_id FROM users WHERE id = ?', id) ?? null,
+    one(db, 'SELECT id, name, role, is_active, phone, role_id, is_waiter, staff_code, overrides, created_at, updated_at, device_id FROM users WHERE id = ?', id) ?? null,
 
   table: (db, id) => one(db, 'SELECT * FROM restaurant_tables WHERE id = ?', id) ?? null,
 

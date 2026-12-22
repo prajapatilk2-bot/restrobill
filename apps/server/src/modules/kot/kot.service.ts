@@ -6,6 +6,7 @@ import { EventsService } from '../events/events.service';
 import { PrintingService } from '../printing/printing.service';
 import { PrinterSetupService } from '../printing/printer-setup.service';
 import { SettingsService } from '../settings/settings.service';
+import { BillingConfigService } from '../catalog/billing-config.service';
 import type { KotTicket, KotItem, DomainEvent } from '@restrobill/shared';
 import type { OrderPlacedPayload, OrderItemAddedPayload, OrderItemCancelledPayload } from '@restrobill/shared';
 
@@ -35,12 +36,14 @@ export function takeNextKotNumber(
 
 interface KotRow {
   id: string; order_id: string; table_id: string | null; table_name: string | null;
-  waiter_name: string; kot_number: number; kot_series: string; is_cancel: number; is_reprint: number;
+  waiter_name: string; kot_number: number; kot_series: string; is_cancel: number; is_update: number; is_reprint: number;
+  reason: string | null;
   printed_at: string | null; ready_at: string | null; created_at: string; device_id: string;
 }
 interface KotItemRow {
   id: string; kot_id: string; order_item_id: string; item_name: string;
-  variant_name: string | null; quantity: number; instructions: string | null; device_id: string;
+  variant_name: string | null; quantity: number; instructions: string | null;
+  course: number; priority: number; device_id: string;
 }
 interface OrderItemAddonRow { addon_name: string; quantity: number; }
 
@@ -54,6 +57,7 @@ export class KotService implements OnModuleInit {
     private readonly printing: PrintingService,
     private readonly printerSetup: PrinterSetupService,
     private readonly settings: SettingsService,
+    private readonly config: BillingConfigService,
   ) {}
 
   onModuleInit(): void {
@@ -77,21 +81,29 @@ export class KotService implements OnModuleInit {
   }
 
   private async onItemsCancelled(event: DomainEvent<OrderItemCancelledPayload>): Promise<void> {
-    const { orderId, orderItemIds } = event.payload;
+    const { orderId, orderItemIds, reason } = event.payload;
     if (orderItemIds.length === 0) return;
-    await this.createKot(orderId, orderItemIds, true);
+    await this.createKot(orderId, orderItemIds, true, reason);
   }
 
-  async createKot(orderId: string, itemIds: string[], isCancel: boolean): Promise<KotTicket> {
+  async createKot(orderId: string, itemIds: string[], isCancel: boolean, reason?: string): Promise<KotTicket> {
     // Get order info
     const orderRow = this.db.raw
-      .prepare<[string], { table_id: string | null; waiter_user_id: string }>('SELECT table_id, waiter_user_id FROM orders WHERE id=?')
-      .get(orderId) as { table_id: string | null; waiter_user_id: string } | undefined;
+      .prepare<[string], { table_id: string | null; waiter_user_id: string; order_type: string; covers: number }>(
+        'SELECT table_id, waiter_user_id, order_type, covers FROM orders WHERE id=?',
+      )
+      .get(orderId) as { table_id: string | null; waiter_user_id: string; order_type: string; covers: number } | undefined;
     if (!orderRow) throw new Error(`Order ${orderId} not found`);
 
     const waiterRow = this.db.raw
-      .prepare<[string], { name: string }>('SELECT name FROM users WHERE id=?')
-      .get(orderRow.waiter_user_id) as { name: string } | undefined;
+      .prepare<[string], { name: string; staff_code: string }>('SELECT name, staff_code FROM users WHERE id=?')
+      .get(orderRow.waiter_user_id) as { name: string; staff_code: string } | undefined;
+
+    // A ticket that adds items to an order the kitchen already has says UPDATE, so nothing is cooked twice.
+    const earlier = this.db.raw
+      .prepare<[string], { n: number }>("SELECT COUNT(*) n FROM kots WHERE order_id=? AND is_cancel=0")
+      .get(orderId) as { n: number };
+    const isUpdate = !isCancel && earlier.n > 0;
 
     const tableRow = orderRow.table_id
       ? (this.db.raw.prepare<[string], { name: string }>('SELECT name FROM restaurant_tables WHERE id=?').get(orderRow.table_id) as { name: string } | undefined)
@@ -105,30 +117,34 @@ export class KotService implements OnModuleInit {
       kotNumber = this.nextDailyKotNumber(now);
       this.db.raw
         .prepare(
-          `INSERT INTO kots(id,order_id,table_id,table_name,waiter_name,kot_number,kot_series,is_cancel,is_reprint,created_at,device_id)
-           VALUES(?,?,?,?,?,?,?,?,0,?,?)`,
+          `INSERT INTO kots(id,order_id,table_id,table_name,waiter_name,kot_number,kot_series,is_cancel,is_update,
+            is_reprint,reason,created_at,device_id)
+           VALUES(?,?,?,?,?,?,?,?,?,0,?,?,?)`,
         )
         .run(
           kotId, orderId, orderRow.table_id, tableRow?.name ?? null,
-          waiterRow?.name ?? 'Unknown', kotNumber, kotSeries(this.db), isCancel ? 1 : 0, now, this.db.deviceId,
+          waiterRow?.name ?? 'Unknown', kotNumber, kotSeries(this.db), isCancel ? 1 : 0, isUpdate ? 1 : 0,
+          reason?.trim() || null, now, this.db.deviceId,
         );
 
       for (const itemId of itemIds) {
+        type ItemRow = { item_name: string; variant_name: string | null; quantity: number; instructions: string | null; course: number; priority: number };
         const item = this.db.raw
-          .prepare<[string], { item_name: string; variant_name: string | null; quantity: number; instructions: string | null }>(
-            'SELECT menu_item_name item_name, variant_name, quantity, instructions FROM order_items WHERE id=?',
+          .prepare<[string], ItemRow>(
+            'SELECT menu_item_name item_name, variant_name, quantity, instructions, course, priority FROM order_items WHERE id=?',
           )
-          .get(itemId) as { item_name: string; variant_name: string | null; quantity: number; instructions: string | null } | undefined;
+          .get(itemId) as ItemRow | undefined;
 
         if (!item) continue;
         this.db.raw
           .prepare(
-            `INSERT INTO kot_items(id,kot_id,order_item_id,item_name,variant_name,quantity,instructions,device_id)
-             VALUES(?,?,?,?,?,?,?,?)`,
+            `INSERT INTO kot_items(id,kot_id,order_item_id,item_name,variant_name,quantity,instructions,course,priority,device_id)
+             VALUES(?,?,?,?,?,?,?,?,?,?)`,
           )
           .run(
             crypto.randomUUID(), kotId, itemId,
-            item.item_name, item.variant_name, item.quantity, item.instructions, this.db.deviceId,
+            item.item_name, item.variant_name, item.quantity, item.instructions,
+            item.course ?? 0, item.priority ?? 0, this.db.deviceId,
           );
       }
     });
@@ -239,15 +255,28 @@ export class KotService implements OnModuleInit {
       return {
         id: ki.id, kotId: ki.kot_id, orderItemId: ki.order_item_id,
         itemName: ki.item_name, variantName: ki.variant_name,
-        quantity: ki.quantity, instructions: ki.instructions, addons,
+        quantity: ki.quantity, instructions: ki.instructions,
+        course: ki.course ?? 0, priority: (ki.priority ?? 0) === 1, addons,
       };
     });
+
+    // the order this ticket belongs to: the kind of order, how many people, and the waiter's short code
+    const order = this.db.raw
+      .prepare<[string], { order_type: string; covers: number; staff_code: string | null }>(
+        `SELECT o.order_type, o.covers, u.staff_code FROM orders o LEFT JOIN users u ON u.id = o.waiter_user_id WHERE o.id = ?`,
+      )
+      .get(row.order_id) as { order_type: string; covers: number; staff_code: string | null } | undefined;
 
     return {
       id: row.id, orderId: row.order_id, tableId: row.table_id,
       tableName: row.table_name, waiterName: row.waiter_name,
       kotNumber: row.kot_number, kotSeries: row.kot_series || undefined, isCancel: Boolean(row.is_cancel),
-      isReprint: Boolean(row.is_reprint), printedAt: row.printed_at, readyAt: row.ready_at,
+      isUpdate: Boolean(row.is_update), isReprint: Boolean(row.is_reprint),
+      // the kitchen sees the owner's own word for it ("Dine-in", "Parcel"), not the id
+      orderType: this.config.orderType(order?.order_type ?? 'dine_in')?.name ?? order?.order_type ?? '',
+      waiterCode: order?.staff_code ?? '', covers: order?.covers ?? 0,
+      reason: row.reason ?? null,
+      printedAt: row.printed_at, readyAt: row.ready_at,
       createdAt: row.created_at, items,
     };
   }

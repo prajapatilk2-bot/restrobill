@@ -203,19 +203,8 @@ export interface PrintHealth {
 
 // ─── Printable documents (shown as a browser print page, or sent to a thermal printer) ─────────────
 
-export interface ShopInfo {
-  restaurantName: string;
-  address: string;
-  phone: string;
-  gstin: string;
-  upiId: string;
-  timezone: string;
-}
-
-export type PrintDoc =
-  | { kind: 'kot'; shop: ShopInfo; kot: KotTicket; stationName: string | null; reprint: boolean }
-  | { kind: 'bill'; shop: ShopInfo; bill: Bill; reprint: boolean }
-  | { kind: 'test'; shop: ShopInfo; at: string; paperLabel: string };
+// ShopInfo and PrintDoc are in ./ticket, next to the code that turns them into printed lines.
+import type { PrintDoc } from './ticket';
 
 /** The ticket as the browser print page needs it. */
 export interface PrintJobDoc {

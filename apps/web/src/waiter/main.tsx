@@ -13,6 +13,7 @@ import LoginPage from '../admin/pages/Login';
 import { RequirePerm } from '../components/RequirePerm';
 import WaiterTablesPage from './pages/WaiterTables';
 import WaiterOrderPage from './pages/WaiterOrder';
+import WaiterMyOrdersPage from './pages/WaiterMyOrders';
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5000 } } });
 
@@ -27,6 +28,7 @@ function App() {
         <Route path="/waiter/login" element={!token ? <LoginPage /> : <Navigate to="/waiter" replace />} />
         <Route path="/waiter" element={token ? <RequirePerm perm="waiter.app" what="the waiter app"><WaiterTablesPage /></RequirePerm> : <Navigate to="/waiter/login" replace />} />
         <Route path="/waiter/order/:tableId" element={token ? <RequirePerm perm="waiter.app" what="the waiter app"><WaiterOrderPage /></RequirePerm> : <Navigate to="/waiter/login" replace />} />
+        <Route path="/waiter/orders" element={token ? <RequirePerm perm="waiter.app" what="the waiter app"><WaiterMyOrdersPage /></RequirePerm> : <Navigate to="/waiter/login" replace />} />
         <Route path="*" element={<Navigate to="/waiter" replace />} />
       </Routes>
     </BrowserRouter>
