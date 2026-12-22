@@ -25,9 +25,10 @@ export function ApprovalPrompt() {
   useEffect(() => {
     setApprovalHandler((n) => new Promise<Answer>((resolve) => {
       done.current = resolve;
-      setNeed(n); setPin(''); setReason(''); setWaitingFor(null); setStatus(''); setError(''); setApproverId('');
+      setNeed(n); setPin(''); setReason(''); setWaitingFor(null); setStatus(''); setError('');
       if (n.mode === 'pin') {
-        approvalsApi.approvers(n.action).then((a) => { setApprovers(a); setApproverId(a[0]?.id ?? ''); }).catch(() => setApprovers([]));
+        // after a wrong PIN the window opens again: keep the manager who was chosen
+        approvalsApi.approvers(n.action).then((a) => { setApprovers(a); setApproverId((cur) => (a.some((x) => x.id === cur) ? cur : a[0]?.id ?? '')); }).catch(() => setApprovers([]));
       }
     }));
     return () => setApprovalHandler(null);
@@ -61,7 +62,7 @@ export function ApprovalPrompt() {
   };
 
   return (
-    <Modal open onClose={() => finish(null)} title="A manager must approve this">
+    <Modal open onTop onClose={() => finish(null)} title="A manager must approve this">
       <div className="space-y-3" data-testid="approval-prompt" data-mode={need.mode}>
         <p className="text-sm text-gray-800" data-testid="approval-message">{need.message}</p>
         {need.mode === 'pin' ? (
@@ -122,7 +123,7 @@ export function NewPinGate() {
     try { await auth.changeMyPin(pin); pinChanged(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   return (
-    <Modal open onClose={() => undefined} title="Please choose a new PIN">
+    <Modal open onTop onClose={() => undefined} title="Please choose a new PIN">
       <div className="space-y-3" data-testid="new-pin-gate">
         <p className="text-sm text-gray-700">PINs now have {length} digits. Choose your new {length}-digit PIN. Your old PIN stops working after this.</p>
         <input type="password" inputMode="numeric" maxLength={length} className="w-full border rounded-lg px-3 py-2" aria-label="Your new PIN" value={pin} onChange={(e) => setPin(e.target.value)} />

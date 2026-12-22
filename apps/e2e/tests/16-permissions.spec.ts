@@ -105,11 +105,11 @@ test('the owner gives the cashier her own lower discount limit (5%); above it a 
   await pos.page.getByTestId('approver').selectOption({ label: 'Asha' });
   await pos.page.getByTestId('approver-pin').fill('000111');
   await pos.page.getByTestId('approve-with-pin').click();
-  await expect(pos.page.getByText('Not approved. Nothing was changed.')).toBeVisible();
+  // the window stays open and says so; nothing was made
+  await expect(pos.page.getByTestId('approval-message')).toHaveText('Wrong PIN for the approver.');
+  await expect(pos.page.getByTestId('approver')).toHaveValue(await pos.page.getByTestId('approver').locator('option', { hasText: 'Asha' }).getAttribute('value') ?? '');
   await expect(pos.page.getByText(/^Bill #/)).toHaveCount(0);
 
-  await pos.page.getByTestId('create-bill-submit').click();
-  await pos.page.getByTestId('approver').selectOption({ label: 'Asha' });
   await pos.page.getByTestId('approver-pin').fill('520936');
   await pos.page.getByTestId('approve-with-pin').click();
   await expect(pos.page.getByText('Bill created').last()).toBeVisible();
