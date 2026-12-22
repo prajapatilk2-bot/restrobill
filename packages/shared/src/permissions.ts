@@ -35,10 +35,10 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   d('bill.void', 'Billing', 'Cancel (void) or re-make a bill'),
   d('bill.reprint', 'Billing', 'Print a bill again'),
   d('payment.record', 'Billing', 'Take a payment'),
-  d('bill.split', 'Billing', 'Split a bill', { ready: false }),
-  d('bill.complimentary', 'Billing', 'Give a bill or item free (complimentary)', { ready: false }),
-  d('bill.refund', 'Billing', 'Refund', { limits: ['amount'], ready: false }),
-  d('bill.nonTax', 'Billing', 'Make a non-tax bill', { ready: false }),
+  d('bill.split', 'Billing', 'Split a bill'),
+  d('bill.complimentary', 'Billing', 'Give a bill or item free (complimentary)', { limits: ['amount'] }),
+  d('bill.refund', 'Billing', 'Refund', { limits: ['amount'] }),
+  d('bill.nonTax', 'Billing', 'Make a non-tax bill'),
   // ── tables ──
   d('table.free', 'Tables', 'Mark a table free'),
   d('table.manage', 'Tables', 'Add, rename and remove tables'),
@@ -46,12 +46,15 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   // ── menu ──
   d('menu.edit', 'Menu', 'Edit the menu (names, availability, categories)'),
   d('price.edit', 'Menu', 'Set and change prices and tax'),
-  d('offers.manage', 'Menu', 'Manage offers', { ready: false }),
+  d('offers.manage', 'Menu', 'Manage offers'),
+  d('offers.approve', 'Menu', 'Use an offer that needs a manager'),
   // ── money out ──
   d('expenses.add', 'Expenses', 'Add an expense', { limits: ['amount'], ready: false }),
   d('expenses.approve', 'Expenses', 'Approve expenses', { ready: false }),
   // ── reports ──
   d('reports.dashboard', 'Reports', "See today's dashboard"),
+  d('reports.cashflow', 'Reports', "See the day's money (cashflow)"),
+  d('cash.manage', 'Billing', 'Open and close the day (cash counting)'),
   d('audit.view', 'Reports', 'See the audit log (who changed what)'),
   // ── staff ──
   d('staff.manage', 'Staff', 'Add and edit staff, reset PINs'),
@@ -92,14 +95,18 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
   { id: OWNER_ROLE_ID, name: 'Owner', base: 'admin', isWaiter: true, grants: allBut() },
   {
     id: 'role-manager', name: 'Manager', base: 'cashier', isWaiter: true,
-    grants: allBut('roles.manage', 'salary.view', 'salary.approve', 'settings.cloud', 'settings.system', 'bill.nonTax'),
+    grants: {
+      ...allBut('roles.manage', 'salary.view', 'salary.approve', 'settings.cloud', 'settings.system', 'bill.nonTax'),
+      'bill.complimentary': { allow: true, maxAmount: 200000 },   // free food up to ₹2000 on one bill
+      'bill.refund': { allow: true, maxAmount: 500000 },          // give back up to ₹5000 on one bill
+    },
   },
   {
     id: 'role-cashier', name: 'Cashier', base: 'cashier', isWaiter: false,
     grants: {
       ...only('admin.open', 'pos.open', 'kitchen.app', 'order.modifyItem', 'order.cancelItem', 'order.complete', 'kot.reprint', 'bill.view',
         'bill.create', 'bill.void', 'bill.reprint', 'payment.record', 'bill.split', 'table.free', 'menu.edit', 'reports.dashboard',
-        'print.queue', 'whatsapp.send', 'expenses.add'),
+        'reports.cashflow', 'cash.manage', 'print.queue', 'whatsapp.send', 'expenses.add'),
       'bill.discount': { allow: true, maxPercentBps: 2000 },
     },
   },

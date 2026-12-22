@@ -9,6 +9,7 @@ import * as crypto from 'crypto';
 import { DatabaseService } from '../../database/database.service';
 import { EventsService } from '../events/events.service';
 import { TablesService } from '../tables/tables.service';
+import { BillingConfigService } from '../catalog/billing-config.service';
 import type { Order, OrderItem, OrderItemAddon, OrderType } from '@restrobill/shared';
 
 // ─── Row types ───────────────────────────────────────────────────────────────
@@ -64,6 +65,7 @@ export class OrdersService {
     private readonly db: DatabaseService,
     private readonly events: EventsService,
     private readonly tables: TablesService,
+    private readonly config: BillingConfigService,
   ) {}
 
   // ─── Place order (idempotent) ─────────────────────────────────────────────
@@ -82,6 +84,10 @@ export class OrdersService {
     if (input.items.length === 0) {
       throw new BadRequestException('Order must have at least one item');
     }
+    // the kind of order must be one the owner has switched on and not put on hold
+    const type = this.config.usableOrderType(input.orderType ?? 'dine_in');
+    if (type.needsTable && !input.tableId) throw new BadRequestException(`${type.name} orders need a table.`);
+    if (!type.needsTable && input.tableId) throw new BadRequestException(`${type.name} orders are not for a table.`);
 
     const orderId = crypto.randomUUID();
     const now = new Date().toISOString();

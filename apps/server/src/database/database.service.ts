@@ -62,7 +62,17 @@ export class DatabaseService {
         this.db.exec(m.sql);
         this.db.prepare('INSERT INTO migrations(name) VALUES(?)').run(m.name);
       });
-      run();
+      if (!m.rebuildsTables) { run(); continue; }
+      // A rebuilt table can only be dropped with foreign keys switched off, and SQLite ignores that switch inside a
+      // transaction. This is the order the SQLite manual gives for rebuilding a table.
+      this.db.pragma('foreign_keys = OFF');
+      try {
+        run();
+        const broken = this.db.pragma('foreign_key_check') as unknown[];
+        if (broken.length) throw new Error(`Migration ${m.name} left ${broken.length} broken links between rows`);
+      } finally {
+        this.db.pragma('foreign_keys = ON');
+      }
     }
   }
 

@@ -4,3 +4,6 @@ export * from './pricing';
 export * from './sync';
 export * from './printing';
 export * from './permissions';
+export * from './billing-config';
+export * from './bill-math';
+export * from './offers';

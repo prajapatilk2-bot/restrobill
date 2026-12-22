@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { SyncEntityType } from '@restrobill/shared';
-import { CORE_ENTITIES } from './core-entities';
+import { CORE_ENTITIES, CORE_CHILDREN } from './core-entities';
 
 type Doc = Record<string, unknown>;
 type Db = Database.Database;
@@ -74,7 +74,12 @@ const BASE_BUILDERS: Record<SyncEntityType, (db: Db, id: string) => Doc | null> 
 
 export const DOC_BUILDERS: Record<string, (db: Db, id: string) => Doc | null> = {
   ...BASE_BUILDERS,
-  ...Object.fromEntries(CORE_ENTITIES.map((e) => [e.type, (db: Db, id: string) => one(db, `SELECT * FROM ${e.table} WHERE id = ?`, id) ?? null])),
+  ...Object.fromEntries(CORE_ENTITIES.map((e) => [e.type, (db: Db, id: string) => {
+    const head = one(db, `SELECT * FROM ${e.table} WHERE id = ?`, id);
+    if (!head) return null;
+    for (const c of CORE_CHILDREN[e.type] ?? []) head[c.table] = many(db, `SELECT * FROM ${c.table} WHERE ${c.parent} = ?`, id);
+    return head;
+  }])),
 };
 
 /** Table + id column used to enqueue everything that already exists when pairing. */

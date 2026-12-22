@@ -8,6 +8,7 @@ import type {
   Order, Bill, Payment, KotTicket, PrintJob, SystemStatus, AuthLoginResponse,
   WhatsAppQueueItem, PrinterSetup, PrintHealth, PrintJobDoc,
   StaffMember, Salary, SalaryRequest, Grants, RoleInfo, ApprovalRules, AuditEntry, ApprovalRequest,
+  BillingConfig, Offer, BillMathResult,
 } from '@restrobill/shared';
 
 const BASE = '/api';
@@ -190,7 +191,26 @@ export const billing = {
     discountValue?: number;
     discountNote?: string;
     manualItems?: { itemName: string; quantity: number; unitPrice: number; cgstRate: number; sgstRate: number }[];
+    orderType?: string;
+    complimentary?: boolean;
+    complimentaryReason?: string;
+    complimentaryItemIds?: string[];
+    nonTax?: boolean;
+    interstate?: boolean;
+    offerIds?: string[];
+    couponCodes?: string[];
   }) => post<Bill>('/bills', data),
+  /** What the bill would come to, before it is made. */
+  quote: (data: Record<string, unknown>) => post<{
+    math: BillMathResult;
+    offers: { id: string; name: string; discount: number; needsApproval: boolean }[];
+    nonTax: boolean; complimentary: boolean;
+  }>('/bills/quote', data),
+  /** Split by item: each part becomes its own bill. */
+  split: (data: Record<string, unknown> & { parts: { orderItemId: string; portion: number }[][] }) => post<Bill[]>('/bills/split', data),
+  /** Share one bill between guests. */
+  paymentPlan: (id: string, body: { kind: 'equal' | 'percent' | 'amount'; values?: number[]; count?: number }) => post<Bill>(`/bills/${id}/payment-plan`, body),
+  clearPaymentPlan: (id: string) => del<Bill>(`/bills/${id}/payment-plan`),
   voidBill: (id: string, reason: string) => post<Bill>(`/bills/${id}/void`, { reason }),
   reissue: (id: string, reason: string) => post<Bill>(`/bills/${id}/reissue`, { reason }),
   print: (id: string, reprint?: boolean) =>
@@ -201,7 +221,7 @@ export const billing = {
 
 export const payments = {
   listByBill: (billId: string) => get<Payment[]>(`/payments/bill/${billId}`),
-  create: (billId: string, data: { amount: number; method: string }) =>
+  create: (billId: string, data: { amount: number; method: string; upiRef?: string }) =>
     post<Payment>(`/payments/bill/${billId}`, data),
   confirm: (paymentId: string, upiRef?: string) =>
     post<Payment>(`/payments/${paymentId}/confirm`, { upiRef }),
@@ -370,6 +390,47 @@ export const failoverApi = {
   settings: () => get<{ localUrl: string | null; reportedUrl: string | null }>('/failover/settings'),
   setLocalUrl: (localUrl: string) => post<{ localUrl: string | null; reportedUrl: string | null }>('/failover/settings', { localUrl }),
   stats: () => get<{ last7: OutageStats; last30: OutageStats }>('/failover/stats'),
+};
+
+// ─── Billing settings, offers, refunds, day-end money ─────────────────────────
+
+export const billingConfigApi = {
+  get: () => get<BillingConfig>('/billing-config'),
+  save: <K extends keyof BillingConfig>(part: K, value: BillingConfig[K]) => put<BillingConfig>(`/billing-config/${part}`, { value }),
+};
+
+export const offersApi = {
+  list: (all = false) => get<Offer[]>(`/offers${all ? '?all=true' : ''}`),
+  add: (o: Partial<Offer>) => post<Offer>('/offers', o),
+  edit: (id: string, o: Partial<Offer>) => put<Offer>(`/offers/${id}`, o),
+  remove: (id: string) => del<{ ok: true }>(`/offers/${id}`),
+};
+
+export interface RefundRecord {
+  id: string; refundNumber: string; billId: string; billNumber: string; amount: number; mode: string; modeName: string;
+  reason: string; isFull: boolean; createdByName: string; approvedByName: string | null; createdAt: string;
+  items: { billItemId: string; itemName: string; quantity: number; amount: number }[];
+}
+
+export const refundsApi = {
+  list: (from?: string, to?: string) => get<RefundRecord[]>(`/refunds?${new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) }).toString()}`),
+  forBill: (billId: string) => get<RefundRecord[]>(`/refunds/bill/${billId}`),
+  create: (billId: string, body: { items?: { billItemId: string; quantity: number }[]; amount?: number; mode: string; reason: string }) =>
+    post<RefundRecord>(`/refunds/bill/${billId}`, body),
+};
+
+export interface DayEnd {
+  day: string; opening: number;
+  modes: { mode: string; name: string; isCash: boolean; taken: number; givenBack: number; net: number; counted: number | null; difference: number | null }[];
+  bills: { count: number; sales: number; tax: number; discount: number; offers: number; complimentary: number; nonTax: number; voided: number; refunds: number };
+  expectedCash: number; countedCash: number | null; difference: number | null;
+  closed: boolean; closedAt: string | null; closedByName: string | null; note: string | null;
+}
+
+export const cashflowApi = {
+  day: (day: string) => get<DayEnd>(`/cashflow/${day}`),
+  setOpening: (day: string, opening: number) => post<DayEnd>(`/cashflow/${day}/opening`, { opening }),
+  close: (day: string, counted: Record<string, number>, note?: string) => post<DayEnd>(`/cashflow/${day}/close`, { counted, note }),
 };
 
 // ─── Staff, roles, approvals, audit ───────────────────────────────────────────

@@ -13,6 +13,9 @@ import DashboardPage from './pages/Dashboard';
 import MenuPage from './pages/Menu';
 import UsersPage from './pages/Users';
 import RolesPage from './pages/Roles';
+import BillingSettingsPage from './pages/BillingSettings';
+import OffersPage from './pages/Offers';
+import DayEndPage from './pages/DayEnd';
 import ApprovalsPage from './pages/Approvals';
 import AuditLogPage from './pages/AuditLog';
 import { ApprovalPrompt, NewPinGate } from '../components/ApprovalPrompt';
@@ -40,6 +43,9 @@ function Layout() {
     { to: '/admin/dashboard', label: '📊 Dashboard',  perm: 'reports.dashboard' },
     { to: '/admin/menu',      label: '🍽️ Menu',       perm: 'menu.edit' },
     { to: '/admin/tables',    label: '🪑 Tables',     perm: 'table.manage' },
+    { to: '/admin/billing',   label: '🧾 Billing rules', perm: 'settings.general' },
+    { to: '/admin/offers',    label: '🎁 Offers',     perm: 'offers.manage' },
+    { to: '/admin/day-end',   label: '💰 Day\u2019s money', perm: 'reports.cashflow' },
     { to: '/admin/users',     label: '👤 Staff',      perm: 'staff.manage' },
     { to: '/admin/roles',     label: '🔐 Roles',      perm: 'roles.manage' },
     { to: '/admin/approvals', label: '✅ Approvals',  perm: 'approval.give' },
@@ -91,6 +97,9 @@ function Layout() {
           <Route path="tables"    element={<TablesPage />} />
           <Route path="users"     element={<UsersPage />} />
           <Route path="roles"     element={<RolesPage />} />
+          <Route path="billing"   element={<BillingSettingsPage />} />
+          <Route path="offers"    element={<OffersPage />} />
+          <Route path="day-end"   element={<DayEndPage />} />
           <Route path="approvals" element={<ApprovalsPage />} />
           <Route path="audit"     element={<AuditLogPage />} />
           <Route path="settings"   element={<SettingsPage />} />

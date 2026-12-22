@@ -133,13 +133,13 @@ test('cash part payment, then item 2 – UPI "Payment received" with a reference
   // part payment in cash: ₹100
   await page.getByPlaceholder(/Amount \(pending/).fill('100');
   await page.getByRole('button', { name: 'Record Cash' }).click();
-  await expect(page.getByText('CASH · PENDING')).toBeVisible();
-  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  // cash is counted at once: "Cashier confirms the money" is off for cash in Admin → Billing rules
   await expect(page.getByText('CASH ✓')).toBeVisible();
   await expect(page.getByText('Pending', { exact: true }).locator('..')).toContainText(rs(total - 10000)); // ₹146.00
 
   // UPI tab: QR is shown, with the amount still to pay and a button that records the payment
-  await page.getByRole('button', { name: '📱 UPI' }).click();
+  // the payment modes are the owner's own list now (Admin → Billing rules), so the button carries the mode's name
+  await page.getByRole('button', { name: 'UPI', exact: true }).click();
   const qr = page.getByAltText('UPI QR');
   await expect(qr).toBeVisible();
   await expect.poll(() => qr.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(50);
@@ -215,7 +215,6 @@ test('sitting 2 – new customer on T1: only the new order is shown; void and re
   await tab(page, 'payment').click();
   await page.getByRole('button', { name: 'Exact' }).click();
   await page.getByRole('button', { name: 'Record Cash' }).click();
-  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByText('✓ Fully Paid')).toBeVisible();
   await markFree(page, 'T1');
   await context.close();
@@ -254,7 +253,6 @@ test('sitting 3 – cashier discount limit applies to a flat ₹ discount too; a
   await tab(page, 'payment').click();
   await page.getByRole('button', { name: 'Exact' }).click();
   await page.getByRole('button', { name: 'Record Cash' }).click();
-  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByText('✓ Fully Paid')).toBeVisible();
   await markFree(page, 'T1');
   await context.close();

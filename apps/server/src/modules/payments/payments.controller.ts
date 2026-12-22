@@ -21,9 +21,10 @@ export class PaymentsController {
   @UseGuards(PermGuard) @Perm('payment.record')
   create(
     @Param('billId') billId: string,
-    @Body() body: { method: PaymentMethod; amount: number },
+    @Body() body: { method: PaymentMethod; amount: number; upiRef?: string },
+    @CurrentUser() user: JwtPayload,
   ) {
-    return this.payments.createPayment(billId, body.method, body.amount);
+    return this.payments.createPayment(billId, body.method, body.amount, body.upiRef, user.sub);
   }
 
   @Post(':id/confirm')
