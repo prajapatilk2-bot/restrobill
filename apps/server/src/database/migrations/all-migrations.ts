@@ -477,4 +477,230 @@ export const ALL_MIGRATIONS: Migration[] = [
       ALTER TABLE kots ADD COLUMN ready_at TEXT;
     `,
   },
+  {
+    name: '006_inventory',
+    sql: `
+      -- Stock items (ingredients / provisions)
+      CREATE TABLE IF NOT EXISTS inventory_items (
+        id               TEXT PRIMARY KEY,
+        name             TEXT NOT NULL,
+        sku              TEXT,
+        category         TEXT,
+        purchase_unit    TEXT NOT NULL DEFAULT 'piece' CHECK (purchase_unit IN ('kg','g','l','ml','piece','pack')),
+        storage_unit     TEXT NOT NULL DEFAULT 'piece' CHECK (storage_unit IN ('kg','g','l','ml','piece','pack')),
+        recipe_unit      TEXT NOT NULL DEFAULT 'piece' CHECK (recipe_unit IN ('kg','g','l','ml','piece','pack')),
+        purchase_to_storage REAL NOT NULL DEFAULT 1,
+        storage_to_recipe  REAL NOT NULL DEFAULT 1,
+        min_stock        REAL NOT NULL DEFAULT 0,
+        low_stock_alert  INTEGER NOT NULL DEFAULT 0,
+        negative_stock_policy TEXT NOT NULL DEFAULT 'warn' CHECK (negative_stock_policy IN ('block','warn','allow')),
+        is_active        INTEGER NOT NULL DEFAULT 1,
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_inventory_items_active ON inventory_items(is_active);
+      CREATE INDEX IF NOT EXISTS idx_inventory_items_low_stock ON inventory_items(low_stock_alert, min_stock);
+
+      -- Unit conversion factors (to_unit per 1 from_unit)
+      CREATE TABLE IF NOT EXISTS unit_conversions (
+        id          TEXT PRIMARY KEY,
+        from_unit   TEXT NOT NULL CHECK (from_unit IN ('kg','g','l','ml','piece','pack')),
+        to_unit     TEXT NOT NULL CHECK (to_unit IN ('kg','g','l','ml','piece','pack')),
+        factor      REAL NOT NULL DEFAULT 1,
+        device_id   TEXT NOT NULL DEFAULT ''
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_unit_conversions_unique ON unit_conversions(from_unit, to_unit);
+
+      -- Suppliers
+      CREATE TABLE IF NOT EXISTS suppliers (
+        id         TEXT PRIMARY KEY,
+        name       TEXT NOT NULL,
+        phone      TEXT,
+        email      TEXT,
+        gstin      TEXT,
+        address    TEXT,
+        is_active  INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id  TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_suppliers_active ON suppliers(is_active);
+
+      -- Purchases / goods received notes (GRN)
+      CREATE TABLE IF NOT EXISTS purchases (
+        id             TEXT PRIMARY KEY,
+        supplier_id    TEXT REFERENCES suppliers(id),
+        purchase_date  TEXT NOT NULL,
+        invoice_no     TEXT,
+        total_amount   INTEGER NOT NULL DEFAULT 0,
+        status         TEXT NOT NULL DEFAULT 'received' CHECK (status IN ('ordered','received','partial')),
+        received_by    TEXT REFERENCES users(id),
+        notes          TEXT,
+        created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id      TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(purchase_date);
+      CREATE INDEX IF NOT EXISTS idx_purchases_status ON purchases(status);
+
+      -- Purchase line items (purchase units)
+      CREATE TABLE IF NOT EXISTS purchase_items (
+        id                TEXT PRIMARY KEY,
+        purchase_id       TEXT NOT NULL REFERENCES purchases(id),
+        inventory_item_id TEXT NOT NULL REFERENCES inventory_items(id),
+        inventory_item_name TEXT NOT NULL,
+        quantity          REAL NOT NULL DEFAULT 0,
+        unit              TEXT NOT NULL CHECK (unit IN ('kg','g','l','ml','piece','pack')),
+        unit_cost         INTEGER NOT NULL DEFAULT 0,
+        batch_no          TEXT,
+        mfg_date          TEXT,
+        expiry_date       TEXT,
+        device_id         TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_purchase_items_purchase ON purchase_items(purchase_id);
+      CREATE INDEX IF NOT EXISTS idx_purchase_items_item ON purchase_items(inventory_item_id);
+
+      -- Stock batches (FIFO / FEFO costing)
+      CREATE TABLE IF NOT EXISTS stock_batches (
+        id               TEXT PRIMARY KEY,
+        inventory_item_id TEXT NOT NULL REFERENCES inventory_items(id),
+        quantity         REAL NOT NULL DEFAULT 0,
+        unit             TEXT NOT NULL CHECK (unit IN ('kg','g','l','ml','piece','pack')),
+        cost_per_unit    INTEGER NOT NULL DEFAULT 0,
+        batch_no         TEXT,
+        mfg_date         TEXT,
+        expiry_date      TEXT,
+        received_date    TEXT,
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_stock_batches_item ON stock_batches(inventory_item_id);
+      CREATE INDEX IF NOT EXISTS idx_stock_batches_expiry ON stock_batches(expiry_date);
+
+      -- Stock movement ledger (one row per stock change, signed quantity in storage units)
+      CREATE TABLE IF NOT EXISTS stock_movements (
+        id               TEXT PRIMARY KEY,
+        inventory_item_id TEXT NOT NULL REFERENCES inventory_items(id),
+        type             TEXT NOT NULL CHECK (type IN ('purchase','usage','adjustment','wastage','return')),
+        quantity         REAL NOT NULL DEFAULT 0,
+        unit             TEXT NOT NULL CHECK (unit IN ('kg','g','l','ml','piece','pack')),
+        reason           TEXT,
+        reference_type   TEXT,
+        reference_id     TEXT,
+        created_by       TEXT NOT NULL REFERENCES users(id),
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_stock_movements_item ON stock_movements(inventory_item_id);
+      CREATE INDEX IF NOT EXISTS idx_stock_movements_date ON stock_movements(created_at);
+      CREATE INDEX IF NOT EXISTS idx_stock_movements_ref ON stock_movements(reference_type, reference_id);
+
+      -- Physical stock counts
+      CREATE TABLE IF NOT EXISTS stock_counts (
+        id           TEXT PRIMARY KEY,
+        count_date   TEXT NOT NULL,
+        status       TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','counted','approved')),
+        created_by   TEXT NOT NULL REFERENCES users(id),
+        approved_by  TEXT REFERENCES users(id),
+        notes        TEXT,
+        created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id    TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_stock_counts_status ON stock_counts(status);
+      CREATE INDEX IF NOT EXISTS idx_stock_counts_date ON stock_counts(count_date);
+
+      CREATE TABLE IF NOT EXISTS stock_count_items (
+        id                TEXT PRIMARY KEY,
+        stock_count_id    TEXT NOT NULL REFERENCES stock_counts(id),
+        inventory_item_id TEXT NOT NULL REFERENCES inventory_items(id),
+        inventory_item_name TEXT NOT NULL,
+        expected_qty      REAL NOT NULL DEFAULT 0,
+        counted_qty       REAL,
+        variance_qty      REAL,
+        device_id         TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_stock_count_items_count ON stock_count_items(stock_count_id);
+
+      -- Manual stock adjustments (add / reduce)
+      CREATE TABLE IF NOT EXISTS adjustments (
+        id               TEXT PRIMARY KEY,
+        inventory_item_id TEXT NOT NULL REFERENCES inventory_items(id),
+        quantity         REAL NOT NULL DEFAULT 0,
+        unit             TEXT NOT NULL CHECK (unit IN ('kg','g','l','ml','piece','pack')),
+        reason           TEXT,
+        type             TEXT NOT NULL DEFAULT 'add' CHECK (type IN ('add','reduce')),
+        created_by       TEXT NOT NULL REFERENCES users(id),
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_adjustments_item ON adjustments(inventory_item_id);
+
+      -- Wastage records
+      CREATE TABLE IF NOT EXISTS wastage_records (
+        id               TEXT PRIMARY KEY,
+        inventory_item_id TEXT NOT NULL REFERENCES inventory_items(id),
+        quantity         REAL NOT NULL DEFAULT 0,
+        unit             TEXT NOT NULL CHECK (unit IN ('kg','g','l','ml','piece','pack')),
+        reason           TEXT,
+        cost_per_unit    INTEGER NOT NULL DEFAULT 0,
+        total_cost       INTEGER NOT NULL DEFAULT 0,
+        created_by       TEXT NOT NULL REFERENCES users(id),
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_wastage_records_item ON wastage_records(inventory_item_id);
+      CREATE INDEX IF NOT EXISTS idx_wastage_records_date ON wastage_records(created_at);
+
+      -- Recipes (ingredients per menu item / variant / addon)
+      CREATE TABLE IF NOT EXISTS recipes (
+        id             TEXT PRIMARY KEY,
+        menu_item_id   TEXT NOT NULL REFERENCES menu_items(id),
+        variant_id     TEXT REFERENCES menu_variants(id),
+        addon_id       TEXT REFERENCES menu_addons(id),
+        deduction_mode TEXT NOT NULL DEFAULT 'recipe_wise' CHECK (deduction_mode IN ('recipe_wise','item_wise')),
+        yield_qty      REAL NOT NULL DEFAULT 1,
+        yield_unit     TEXT NOT NULL DEFAULT 'piece' CHECK (yield_unit IN ('kg','g','l','ml','piece','pack')),
+        wastage_pct    REAL NOT NULL DEFAULT 0,
+        is_active      INTEGER NOT NULL DEFAULT 1,
+        created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id      TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_recipes_menu_item ON recipes(menu_item_id);
+
+      CREATE TABLE IF NOT EXISTS recipe_ingredients (
+        id               TEXT PRIMARY KEY,
+        recipe_id        TEXT NOT NULL REFERENCES recipes(id),
+        inventory_item_id TEXT NOT NULL REFERENCES inventory_items(id),
+        inventory_item_name TEXT NOT NULL,
+        quantity         REAL NOT NULL DEFAULT 0,
+        unit             TEXT NOT NULL CHECK (unit IN ('kg','g','l','ml','piece','pack')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_recipe_ingredients_recipe ON recipe_ingredients(recipe_id);
+
+      -- Inventory settings (singleton)
+      ALTER TABLE restaurant_settings ADD COLUMN inventory_enabled INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE restaurant_settings ADD COLUMN low_stock_alerts_enabled INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE restaurant_settings ADD COLUMN stock_deduction_timing TEXT NOT NULL DEFAULT 'at_kot' CHECK (stock_deduction_timing IN ('at_kot','at_bill'));
+      ALTER TABLE restaurant_settings ADD COLUMN negative_stock_policy TEXT NOT NULL DEFAULT 'warn' CHECK (negative_stock_policy IN ('block','warn','allow'));
+      ALTER TABLE restaurant_settings ADD COLUMN default_deduction_mode TEXT NOT NULL DEFAULT 'recipe_wise' CHECK (default_deduction_mode IN ('recipe_wise','item_wise'));
+
+      -- Stock reservations (prevent overselling under concurrent orders)
+      CREATE TABLE IF NOT EXISTS stock_reservations (
+        id               TEXT PRIMARY KEY,
+        inventory_item_id TEXT NOT NULL REFERENCES inventory_items(id),
+        quantity         REAL NOT NULL DEFAULT 0,
+        unit             TEXT NOT NULL CHECK (unit IN ('kg','g','l','ml','piece','pack')),
+        reference_type   TEXT NOT NULL,
+        reference_id     TEXT NOT NULL,
+        expires_at       TEXT NOT NULL,
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_stock_reservations_item ON stock_reservations(inventory_item_id);
+      CREATE INDEX IF NOT EXISTS idx_stock_reservations_ref ON stock_reservations(reference_type, reference_id);
+      CREATE INDEX IF NOT EXISTS idx_stock_reservations_expires ON stock_reservations(expires_at);
+    `,
+  },
 ];

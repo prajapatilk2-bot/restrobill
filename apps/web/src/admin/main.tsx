@@ -17,6 +17,7 @@ import WhatsAppPage from './pages/WhatsApp';
 import CloudSyncPage from './pages/CloudSync';
 import PrinterSetupPage from './pages/PrinterSetup';
 import PrinterHelpPage from './pages/PrinterHelp';
+import InventoryPage from './pages/Inventory';
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5000 } } });
 
@@ -31,6 +32,7 @@ function Layout() {
     { to: '/admin/printers',  label: '🖨️ Printers' },
     { to: '/admin/whatsapp',  label: '💬 WhatsApp' },
     { to: '/admin/cloud',     label: '☁️ Cloud Sync' },
+    { to: '/admin/inventory', label: '📦 Inventory' },
   ];
   return (
     <div className="flex h-screen bg-gray-50">
@@ -65,6 +67,7 @@ function Layout() {
           <Route path="printer-help" element={<PrinterHelpPage />} />
           <Route path="whatsapp"  element={<WhatsAppPage />} />
           <Route path="cloud"     element={<CloudSyncPage />} />
+          <Route path="inventory" element={<InventoryPage />} />
           <Route path="*"         element={<Navigate to="dashboard" replace />} />
         </Routes>
       </main>

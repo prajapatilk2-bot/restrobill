@@ -7,6 +7,9 @@ import type {
   User, RestaurantSettings, RestaurantTable, MenuCategory, MenuItem,
   Order, Bill, Payment, KotTicket, PrintJob, SystemStatus, AuthLoginResponse,
   WhatsAppQueueItem, PrinterSetup, PrintHealth, PrintJobDoc,
+  InventoryItem, UnitConversion, Supplier, Purchase, StockBatch, StockMovement,
+  StockCount, StockCountItem, Adjustment, WastageRecord, Recipe, InventoryDayReportRow,
+  LowStockItem, DeductionMode, StockDeductionTiming, NegativeStockPolicy,
 } from '@restrobill/shared';
 
 const BASE = '/api';
@@ -270,6 +273,79 @@ export const cloudSync = {
   retryDeadLetters: () => post<{ requeued: number }>('/sync/dead-letters/retry', {}),
   setBackupPassword: (password: string) => put<CloudBackupStatus>('/sync/backup/password', { password }),
   backupNow: () => post<CloudBackupStatus>('/sync/backup/now', {}),
+};
+
+// ─── Inventory ──────────────────────────────────────────────────────────────
+
+export const inventory = {
+  // settings
+  settings: () => get<{ inventoryEnabled: boolean; lowStockAlertsEnabled: boolean; stockDeductionTiming: StockDeductionTiming; negativeStockPolicy: NegativeStockPolicy; defaultDeductionMode: DeductionMode }>('/inventory/settings'),
+  updateSettings: (data: Partial<{ inventoryEnabled: boolean; lowStockAlertsEnabled: boolean; stockDeductionTiming: StockDeductionTiming; negativeStockPolicy: NegativeStockPolicy; defaultDeductionMode: DeductionMode }>) => patch<void>('/inventory/settings', data),
+
+  // items
+  listItems: (active = true) => get<InventoryItem[]>(`/inventory/items?active=${active}`),
+  getItem: (id: string) => get<InventoryItem>(`/inventory/items/${id}`),
+  createItem: (data: Partial<InventoryItem>) => post<InventoryItem>('/inventory/items', data),
+  updateItem: (id: string, data: Partial<InventoryItem>) => patch<InventoryItem>(`/inventory/items/${id}`, data),
+
+  // conversions
+  listConversions: () => get<UnitConversion[]>('/inventory/conversions'),
+  upsertConversion: (fromUnit: string, toUnit: string, factor: number) => post<UnitConversion>('/inventory/conversions', { fromUnit, toUnit, factor }),
+
+  // suppliers
+  listSuppliers: (active = true) => get<Supplier[]>(`/inventory/suppliers?active=${active}`),
+  getSupplier: (id: string) => get<Supplier>(`/inventory/suppliers/${id}`),
+  createSupplier: (data: Partial<Supplier>) => post<Supplier>('/inventory/suppliers', data),
+  updateSupplier: (id: string, data: Partial<Supplier>) => patch<Supplier>(`/inventory/suppliers/${id}`, data),
+
+  // purchases
+  listPurchases: () => get<Purchase[]>('/inventory/purchases'),
+  getPurchase: (id: string) => get<Purchase>(`/inventory/purchases/${id}`),
+  createPurchase: (data: any) => post<Purchase>('/inventory/purchases', data),
+  receivePurchase: (id: string) => post<Purchase>(`/inventory/purchases/${id}/receive`),
+
+  // stock
+  listBatches: (item?: string) => get<StockBatch[]>(`/inventory/batches${item ? `?item=${encodeURIComponent(item)}` : ''}`),
+  currentStock: (item: string) => get<{ itemId: string; quantity: number; unit: string }>(`/inventory/stock?item=${encodeURIComponent(item)}`),
+  lowStock: () => get<LowStockItem[]>('/inventory/low-stock'),
+  listMovements: (item?: string, from?: string, to?: string) => {
+    let url = '/inventory/movements';
+    const qs: string[] = [];
+    if (item) qs.push(`item=${encodeURIComponent(item)}`);
+    if (from) qs.push(`from=${encodeURIComponent(from)}`);
+    if (to) qs.push(`to=${encodeURIComponent(to)}`);
+    if (qs.length) url += '?' + qs.join('&');
+    return get<StockMovement[]>(url);
+  },
+  deductStock: (body: any) => post('/inventory/deduct', body),
+  restoreStock: (body: any) => post('/inventory/restore', body),
+
+  // adjustments
+  listAdjustments: () => get<Adjustment[]>('/inventory/adjustments'),
+  createAdjustment: (data: any) => post<Adjustment>('/inventory/adjustments', data),
+
+  // wastage
+  listWastage: () => get<WastageRecord[]>('/inventory/wastage'),
+  createWastage: (data: any) => post<WastageRecord>('/inventory/wastage', data),
+
+  // counts
+  listCounts: () => get<StockCount[]>('/inventory/counts'),
+  createCount: (data: { countDate: string; notes?: string | null }) => post<StockCount>('/inventory/counts', data),
+  recordCountItem: (countId: string, data: { inventoryItemId: string; countedQty: number }) => post<StockCountItem>(`/inventory/counts/${encodeURIComponent(countId)}/items`, data),
+  approveCount: (countId: string) => post<StockCount>(`/inventory/counts/${encodeURIComponent(countId)}/approve`),
+
+  // reports
+  dayReport: (from: string, to: string) => get<InventoryDayReportRow[]>(`/inventory/reports/day?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+
+  // recipes
+  listRecipes: () => get<Recipe[]>('/inventory/recipes'),
+  getRecipe: (id: string) => get<Recipe>(`/inventory/recipes/${id}`),
+  createRecipe: (data: any) => post<Recipe>('/inventory/recipes', data),
+  updateRecipe: (id: string, data: any) => patch<Recipe>(`/inventory/recipes/${id}`, data),
+
+  // reservations
+  reserveStock: (body: any) => post<{ reservationId: string }>('/inventory/reserve', body),
+  releaseStock: (reservationId: string) => del(`/inventory/reserve/${encodeURIComponent(reservationId)}`),
 };
 
 // ─── Formatting helpers (paise → display) ─────────────────────────────────────
