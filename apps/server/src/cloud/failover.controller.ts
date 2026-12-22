@@ -1,7 +1,8 @@
+import { Perm, PermGuard } from '../modules/access/perm.guard';
 import {
   BadRequestException, Body, Controller, Get, HttpCode, NotFoundException, Param, Post, Query, Req, UseGuards,
 } from '@nestjs/common';
-import { JwtAuthGuard, Roles, RolesGuard } from '../modules/auth/guards';
+import { JwtAuthGuard } from '../modules/auth/guards';
 import { SafeStoreService } from './safe-store';
 import { DeviceGuard, type DeviceRequest } from './device.guard';
 import { UploadService, type UploadDoc } from './upload.service';
@@ -67,7 +68,7 @@ export class FailoverController {
   // ─── the owner ─────────────────────────────────────────────────────────────
 
   @Get('failover/settings')
-  @UseGuards(JwtAuthGuard, RolesGuard) @Roles('admin')
+  @UseGuards(PermGuard) @Perm('settings.cloud')
   async settings(): Promise<{ localUrl: string | null; reportedUrl: string | null }> {
     this.cloudOnly();
     return { localUrl: await this.store.kvGet('local_url'), reportedUrl: await this.store.kvGet('local_url_reported') };
@@ -75,7 +76,7 @@ export class FailoverController {
 
   @Post('failover/settings')
   @HttpCode(200)
-  @UseGuards(JwtAuthGuard, RolesGuard) @Roles('admin')
+  @UseGuards(PermGuard) @Perm('settings.cloud')
   async setSettings(@Body() body: { localUrl?: string }): Promise<{ localUrl: string | null; reportedUrl: string | null }> {
     this.cloudOnly();
     const u = String(body?.localUrl ?? '').trim();
@@ -85,14 +86,14 @@ export class FailoverController {
   }
 
   @Get('conflicts')
-  @UseGuards(JwtAuthGuard, RolesGuard) @Roles('admin')
+  @UseGuards(PermGuard) @Perm('settings.cloud')
   async conflicts(@Query('all') all?: string): Promise<unknown> {
     this.cloudOnly();
     return this.store.listConflicts(all === '1' ? 'all' : 'open');
   }
 
   @Get('conflicts/count')
-  @UseGuards(JwtAuthGuard, RolesGuard) @Roles('admin', 'cashier')
+  @UseGuards(JwtAuthGuard)
   async conflictCount(): Promise<{ open: number }> {
     if (!this.store.enabled) return { open: 0 };
     return { open: await this.store.openConflictCount() };
@@ -101,7 +102,7 @@ export class FailoverController {
   /** "Use the shop PC's version" / "Keep the cloud's version". */
   @Post('conflicts/:id/resolve')
   @HttpCode(200)
-  @UseGuards(JwtAuthGuard, RolesGuard) @Roles('admin')
+  @UseGuards(PermGuard) @Perm('settings.cloud')
   async resolve(@Param('id') id: string, @Body() body: { choice?: 'pc' | 'cloud' }): Promise<{ ok: true }> {
     this.cloudOnly();
     const c = await this.store.getConflict(id);
@@ -122,7 +123,7 @@ export class FailoverController {
 
   /** Numbers for the "Free or paid?" page: how often and how long the shop PC could not reach the cloud. */
   @Get('failover/stats')
-  @UseGuards(JwtAuthGuard, RolesGuard) @Roles('admin')
+  @UseGuards(PermGuard) @Perm('settings.cloud')
   async stats(): Promise<unknown> {
     this.cloudOnly();
     return { last7: await this.store.episodeStats(7), last30: await this.store.episodeStats(30) };

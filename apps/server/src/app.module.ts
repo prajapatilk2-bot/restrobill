@@ -17,6 +17,7 @@ import { StatusModule } from './modules/status/status.module';
 import { RealtimeModule } from './modules/realtime/realtime.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { CloudModule } from './cloud/cloud.module';
+import { AccessModule } from './modules/access/access.module';
 import { StandbyModule } from './standby/standby.module';
 import { SystemModule } from './modules/system/system.module';
 
@@ -29,6 +30,7 @@ import { SystemModule } from './modules/system/system.module';
     DatabaseModule,
     EventsModule,
     AuthModule,
+    AccessModule,
     SettingsModule,
     TablesModule,
     MenuModule,

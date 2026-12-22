@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { SyncEntityType } from '@restrobill/shared';
+import { CORE_ENTITIES } from '../modules/sync/core-entities';
 
 type Db = Database.Database;
 type Doc = Record<string, unknown>;
@@ -28,7 +29,7 @@ export interface EntitySpec {
   grandchildren?: { parentKey: string; key: string; table: string; fk: string }[];
 }
 
-export const ENTITY_SPECS: Record<SyncEntityType, EntitySpec> = {
+const BASE_SPECS: Record<SyncEntityType, EntitySpec> = {
   settings: { table: 'restaurant_settings', idColumn: 'id' },
   user: { table: 'users', idColumn: 'id' },
   table: { table: 'restaurant_tables', idColumn: 'id' },
@@ -65,6 +66,11 @@ export const ENTITY_SPECS: Record<SyncEntityType, EntitySpec> = {
     idColumn: 'id',
     nested: [{ key: 'audit', table: 'payment_audit', fk: 'payment_id' }],
   },
+};
+
+export const ENTITY_SPECS: Record<string, EntitySpec> = {
+  ...BASE_SPECS,
+  ...Object.fromEntries(CORE_ENTITIES.map((e) => [e.type, { table: e.table, idColumn: 'id' }])),
 };
 
 const columnCache = new Map<string, Set<string>>();

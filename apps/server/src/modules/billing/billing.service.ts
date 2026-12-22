@@ -45,6 +45,11 @@ interface PaymentRow {
   created_at: string; device_id: string;
 }
 
+export interface BillLine {
+  orderItemId: string | null; itemName: string; variantName: string | null;
+  quantity: number; unitPrice: number; cgstRate: number; sgstRate: number;
+}
+
 export interface CreateBillInput {
   orderId?: string;
   tableId?: string;
@@ -80,20 +85,12 @@ export class BillingService {
 
   // ─── Create (finalized immediately) ──────────────────────────────────────
 
-  createBill(inputArg: CreateBillInput): Bill {
+  /** Which lines would go on this bill (nothing is written). */
+  private collectLines(inputArg: CreateBillInput): { input: CreateBillInput; lines: BillLine[] } {
     let input = inputArg;
-    const s = this.settings.get();
-
-    this.validateDiscountShape(input);
-
-    const billId = crypto.randomUUID();
-    const now = new Date().toISOString();
 
     // Collect line items
-    const lines: {
-      orderItemId: string | null; itemName: string; variantName: string | null;
-      quantity: number; unitPrice: number; cgstRate: number; sgstRate: number;
-    }[] = [];
+    const lines: BillLine[] = [];
 
     const pushOrderItems = (order: ReturnType<OrdersService['getOrder']>): boolean => {
       let any = false;
@@ -160,7 +157,33 @@ export class BillingService {
       );
     }
 
-    this.enforceCashierDiscountLimit(input, lines, s.cashierDiscountMaxBps);
+    return { input, lines };
+  }
+
+  /**
+   * How big the discount of this bill would be, as a percent of the bill and as an amount, so the permission check can
+   * compare it with the person's limit before anything is written. null = no discount.
+   */
+  discountFor(inputArg: CreateBillInput): { percentBps: number; amount: number } | null {
+    this.validateDiscountShape(inputArg);
+    const v = inputArg.discountValue ?? 0;
+    if (!inputArg.discountType || v <= 0) return null;
+    const { lines } = this.collectLines(inputArg);
+    const subtotal = lines.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0);
+    const amount = inputArg.discountType === 'percent' ? Math.round((subtotal * v) / 10000) : Math.min(v, subtotal);
+    const percentBps = inputArg.discountType === 'percent' ? v : subtotal > 0 ? Math.ceil((amount * 10000) / subtotal) : 0;
+    return { percentBps, amount };
+  }
+
+  createBill(inputArg: CreateBillInput): Bill {
+    const s = this.settings.get();
+    this.validateDiscountShape(inputArg);
+    const billId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const collected = this.collectLines(inputArg);
+    const input = collected.input;
+    const lines = collected.lines;
+    // the discount limit is checked by the permission check before this runs (bill.discount, with its limits)
 
     // Pricing (ONLY on server)
     const pricing = calculatePricing({
@@ -259,25 +282,6 @@ export class BillingService {
     }
     if (v > 0 && !input.discountType) {
       throw new BadRequestException('Say whether the discount is percent or flat');
-    }
-  }
-
-  /** Cashiers have a limit (percent of the bill). It applies to flat rupee discounts too. */
-  private enforceCashierDiscountLimit(
-    input: CreateBillInput,
-    lines: { unitPrice: number; quantity: number }[],
-    maxBps: number,
-  ): void {
-    const v = input.discountValue ?? 0;
-    if (input.createdByRole !== 'cashier' || !input.discountType || v <= 0 || maxBps <= 0) return;
-    const subtotal = lines.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0);
-    const effectiveBps = input.discountType === 'percent'
-      ? v
-      : subtotal > 0 ? Math.ceil((Math.min(v, subtotal) * 10000) / subtotal) : 0;
-    if (effectiveBps > maxBps) {
-      throw new ForbiddenException(
-        `Cashier discount limit is ${maxBps / 100}% of the bill. Ask the admin for a larger discount.`,
-      );
     }
   }
 

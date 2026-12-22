@@ -23,8 +23,8 @@ async function cloudWithMenu(t, env = {}) {
   t.after(() => cloud.stop());
   await cloud.start();
   const first = await cloud.adminToken('0000');
-  assertOk(await cloud.api('PATCH', '/api/auth/me/pin', { newPin: '4821' }, first.token), 'change the admin PIN');
-  const { token } = await cloud.adminToken('4821');
+  assertOk(await cloud.api('PATCH', '/api/auth/me/pin', { newPin: '482115' }, first.token), 'change the admin PIN');
+  const { token } = await cloud.adminToken('482115');
   const cat = assertOk(await cloud.api('POST', '/api/menu/categories', { name: 'Breads' }, token), 'add a category');
   const item = assertOk(await cloud.api('POST', '/api/menu/items', {
     categoryId: cat.id, name: 'Butter Naan', basePrice: 60, isVeg: true, cgstRate: 2.5, sgstRate: 2.5,
@@ -46,7 +46,7 @@ async function pairPc(cloud, cloudToken, pc, extra = {}) {
 }
 
 /** Once the copy has arrived the staff PIN of the cloud works on the PC. */
-async function pcAdmin(pc, pin = '4821') {
+async function pcAdmin(pc, pin = '482115') {
   return waitFor(async () => {
     const users = await pc.api('GET', '/api/auth/users');
     const admin = users.body.find((u) => u.role === 'admin');
@@ -119,11 +119,11 @@ describeIf('stage C: standby copy and print agent', () => {
     // ── the internet / the cloud disappears ──
     await cloud.stop();
 
-    const wrong = await pc.api('POST', '/api/auth/login', { userId: pcTok.adminId, pin: '1111' });
+    const wrong = await pc.api('POST', '/api/auth/login', { userId: pcTok.adminId, pin: '111111' });
     assert.ok(wrong.status >= 400, 'a wrong PIN was accepted on the PC');
     const dflt = await pc.api('POST', '/api/auth/login', { userId: pcTok.adminId, pin: '0000' });
     assert.ok(dflt.status >= 400, 'the default PIN works on the PC again');
-    const ok = await pc.api('POST', '/api/auth/login', { userId: pcTok.adminId, pin: '4821' });
+    const ok = await pc.api('POST', '/api/auth/login', { userId: pcTok.adminId, pin: '482115' });
     assert.equal(ok.status, 200, 'the real PIN does not work on the PC with the cloud off');
     assert.equal((await pc.api('GET', '/api/menu/items', null, ok.body.token)).body.length, 1, 'the PC lost the menu with the cloud off');
 
@@ -340,8 +340,8 @@ describeIf('stage C: standby copy and print agent', () => {
     t.after(() => first.stop());
     await first.start();
     const a0 = await first.adminToken('0000');
-    assertOk(await first.api('PATCH', '/api/auth/me/pin', { newPin: '4821' }, a0.token), 'change the admin PIN');
-    const token1 = (await first.adminToken('4821')).token;
+    assertOk(await first.api('PATCH', '/api/auth/me/pin', { newPin: '482115' }, a0.token), 'change the admin PIN');
+    const token1 = (await first.adminToken('482115')).token;
     const cat = assertOk(await first.api('POST', '/api/menu/categories', { name: 'Breads' }, token1), 'add a category');
     const item = assertOk(await first.api('POST', '/api/menu/items', { categoryId: cat.id, name: 'Butter Naan', basePrice: 60, isVeg: true, cgstRate: 2.5, sgstRate: 2.5 }, token1), 'add an item');
     await placeOrder(first, token1, item);
@@ -350,7 +350,7 @@ describeIf('stage C: standby copy and print agent', () => {
     const second = new Cloud({ restaurantId });    // empty working copy, same PostgreSQL
     t.after(() => second.stop());
     await second.start();
-    const token2 = (await second.adminToken('4821')).token;
+    const token2 = (await second.adminToken('482115')).token;
     const waiting = (await cloudJobs(second, token2)).filter((j) => j.type === 'kot');
     assert.equal(waiting.length, 1, 'the waiting ticket was lost when the cloud was replaced');
     assert.equal(waiting[0].status, 'queued');
@@ -392,8 +392,8 @@ describeIf('stage C: standby copy and print agent', () => {
   test('only an admin can make a pairing code, and a removed PC stops working at once', async (t) => {
     const { cloud, token } = await cloudWithMenu(t);
     // a waiter cannot make codes
-    const waiter = assertOk(await cloud.api('POST', '/api/auth/users', { name: 'Ravi', role: 'waiter', pin: '2468' }, token), 'add a waiter');
-    const w = await cloud.api('POST', '/api/auth/login', { userId: waiter.id, pin: '2468' });
+    const waiter = assertOk(await cloud.api('POST', '/api/auth/users', { name: 'Ravi', role: 'waiter', pin: '246810' }, token), 'add a waiter');
+    const w = await cloud.api('POST', '/api/auth/login', { userId: waiter.id, pin: '246810' });
     assertOk(w, 'log in as the waiter');
     assert.equal((await cloud.api('POST', '/api/standby/pairing-codes', null, w.body.token)).status, 403);
     assert.equal((await cloud.api('POST', '/api/standby/pairing-codes')).status, 401);

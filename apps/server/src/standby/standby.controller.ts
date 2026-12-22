@@ -1,13 +1,14 @@
+import { Perm, PermGuard } from '../modules/access/perm.guard';
 import { BadRequestException, Body, Controller, Get, NotFoundException, Post, UseGuards } from '@nestjs/common';
-import { JwtAuthGuard, Roles, RolesGuard } from '../modules/auth/guards';
+import { JwtAuthGuard } from '../modules/auth/guards';
 import { isCloud } from '../cloud/role';
 import { AgentService, type AgentStatus } from './agent.service';
 import { StandbyService, type StandbyStatus } from './standby.service';
 
 /** Admin screen of the shop PC: pair it with the cloud, see how the copy is doing, pause it. (The cloud answers 404 here.) */
 @Controller('api/standby-pc')
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Roles('admin')
+@UseGuards(PermGuard)
+@Perm('settings.cloud')
 export class StandbyPcController {
   constructor(
     private readonly standby: StandbyService,

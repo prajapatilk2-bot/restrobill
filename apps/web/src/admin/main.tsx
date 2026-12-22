@@ -12,6 +12,11 @@ import LoginPage from './pages/Login';
 import DashboardPage from './pages/Dashboard';
 import MenuPage from './pages/Menu';
 import UsersPage from './pages/Users';
+import RolesPage from './pages/Roles';
+import ApprovalsPage from './pages/Approvals';
+import AuditLogPage from './pages/AuditLog';
+import { ApprovalPrompt, NewPinGate } from '../components/ApprovalPrompt';
+import { useCan } from '../lib/permissions';
 import SettingsPage from './pages/Settings';
 import TablesPage from './pages/Tables';
 import WhatsAppPage from './pages/WhatsApp';
@@ -29,26 +34,40 @@ const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5
 
 function Layout() {
   const { user, logout } = useAuthStore();
+  const can = useCan();
+  // only what this person may use (the server checks every action again)
   const links = [
-    { to: '/admin/dashboard', label: '📊 Dashboard' },
-    { to: '/admin/menu',      label: '🍽️ Menu' },
-    { to: '/admin/tables',    label: '🪑 Tables' },
-    { to: '/admin/users',     label: '👤 Staff' },
-    { to: '/admin/settings',  label: '⚙️ Settings' },
-    { to: '/admin/printers',  label: '🖨️ Printers' },
-    { to: '/admin/whatsapp',  label: '💬 WhatsApp' },
-    { to: '/admin/standby',   label: '🖥️ Shop PC' },
-    { to: '/admin/conflicts', label: '⚖️ Conflicts' },
-    { to: '/admin/plan',      label: '💡 Free or paid?' },
-    { to: '/admin/system',    label: '🛠️ System' },
-    { to: '/admin/cloud',     label: '☁️ Cloud Sync' },
-  ];
+    { to: '/admin/dashboard', label: '📊 Dashboard',  perm: 'reports.dashboard' },
+    { to: '/admin/menu',      label: '🍽️ Menu',       perm: 'menu.edit' },
+    { to: '/admin/tables',    label: '🪑 Tables',     perm: 'table.manage' },
+    { to: '/admin/users',     label: '👤 Staff',      perm: 'staff.manage' },
+    { to: '/admin/roles',     label: '🔐 Roles',      perm: 'roles.manage' },
+    { to: '/admin/approvals', label: '✅ Approvals',  perm: 'approval.give' },
+    { to: '/admin/audit',     label: '📜 Audit log',  perm: 'audit.view' },
+    { to: '/admin/settings',  label: '⚙️ Settings',   perm: 'settings.general' },
+    { to: '/admin/printers',  label: '🖨️ Printers',   perm: 'settings.printers' },
+    { to: '/admin/whatsapp',  label: '💬 WhatsApp',   perm: 'whatsapp.manage' },
+    { to: '/admin/standby',   label: '🖥️ Shop PC',    perm: 'settings.cloud' },
+    { to: '/admin/conflicts', label: '⚖️ Conflicts',  perm: 'settings.cloud' },
+    { to: '/admin/plan',      label: '💡 Free or paid?', perm: 'settings.cloud' },
+    { to: '/admin/system',    label: '🛠️ System',     perm: 'settings.system' },
+    { to: '/admin/cloud',     label: '☁️ Cloud Sync', perm: 'settings.cloud' },
+  ].filter((l) => can(l.perm));
+  if (!can('admin.open')) {
+    return (
+      <div className="flex flex-col items-center justify-center h-screen gap-3 text-gray-700" data-testid="not-allowed">
+        <div className="text-lg font-semibold">You are not allowed to open Admin.</div>
+        <a href="/waiter" className="text-brand-600 underline">Open the waiter app</a>
+        <button onClick={logout} className="text-sm text-gray-500 underline">Log out</button>
+      </div>
+    );
+  }
   return (
     <div className="flex h-screen bg-gray-50">
       <nav className="w-52 bg-white border-r flex flex-col">
         <div className="p-4 border-b">
           <div className="font-bold text-brand-600 text-lg">RestroBill</div>
-          <div className="text-xs text-gray-500 mt-0.5">{user?.name} · {user?.role}</div>
+          <div className="text-xs text-gray-500 mt-0.5">{user?.name} · {user?.roleName ?? user?.role}</div>
         </div>
         <div className="flex-1 p-2 space-y-0.5">
           {links.map((l) => (
@@ -71,6 +90,9 @@ function Layout() {
           <Route path="menu"      element={<MenuPage />} />
           <Route path="tables"    element={<TablesPage />} />
           <Route path="users"     element={<UsersPage />} />
+          <Route path="roles"     element={<RolesPage />} />
+          <Route path="approvals" element={<ApprovalsPage />} />
+          <Route path="audit"     element={<AuditLogPage />} />
           <Route path="settings"   element={<SettingsPage />} />
           <Route path="printers"  element={<PrinterSetupPage />} />
           <Route path="printer-help" element={<PrinterHelpPage />} />
@@ -80,7 +102,7 @@ function Layout() {
           <Route path="conflicts" element={<ConflictsPage />} />
           <Route path="plan"      element={<FreeOrPaidPage />} />
           <Route path="cloud"     element={<CloudSyncPage />} />
-          <Route path="*"         element={<Navigate to="dashboard" replace />} />
+          <Route path="*"         element={<Navigate to={links[0]?.to ?? 'dashboard'} replace />} />
         </Routes>
       </main>
     </div>
@@ -117,6 +139,8 @@ function App() {
 createRoot(document.getElementById('root')!).render(
   <>
     <FailoverBar />
+    <ApprovalPrompt />
+    <NewPinGate />
     <QueryClientProvider client={qc}><App /></QueryClientProvider>
   </>,
 );

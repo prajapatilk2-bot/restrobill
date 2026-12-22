@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test';
 import { login } from '../support/helpers';
 
 test('System screen: version, "Back up now" shows the new backup, Restore asks first; update card is calm', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '4821');
+  await login(page, 'admin', 'Admin', '482115');
   await page.goto('/admin/system');
   await expect(page.getByRole('heading', { name: 'System' })).toBeVisible();
   await expect(page.getByTestId('current-version')).toHaveText(/^\d+\.\d+\.\d+/);

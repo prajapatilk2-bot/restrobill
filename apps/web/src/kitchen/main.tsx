@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { kotLabel } from '@restrobill/shared';
 import { createRoot } from 'react-dom/client';
 import { FailoverBar } from '../components/FailoverBar';
+import { ApprovalPrompt, NewPinGate } from '../components/ApprovalPrompt';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Toaster } from 'react-hot-toast';
@@ -11,6 +12,7 @@ import { wsClient } from '../lib/ws';
 import { kots as kotsApi } from '../lib/api';
 import { Spinner } from '../components';
 import LoginPage from '../admin/pages/Login';
+import { RequirePerm } from '../components/RequirePerm';
 import { PrintBanner, useAutoBrowserPrint } from '../lib/browser-print';
 import type { KotTicket } from '@restrobill/shared';
 
@@ -111,7 +113,7 @@ function App() {
       <Toaster position="top-center" />
       <Routes>
         <Route path="/kitchen/login" element={!token ? <LoginPage /> : <Navigate to="/kitchen" replace />} />
-        <Route path="/kitchen" element={token ? <KitchenDisplay /> : <Navigate to="/kitchen/login" replace />} />
+        <Route path="/kitchen" element={token ? <RequirePerm perm="kitchen.app" what="the kitchen screen"><KitchenDisplay /></RequirePerm> : <Navigate to="/kitchen/login" replace />} />
         <Route path="*" element={<Navigate to="/kitchen" replace />} />
       </Routes>
     </BrowserRouter>
@@ -121,6 +123,8 @@ function App() {
 createRoot(document.getElementById('root')!).render(
   <>
     <FailoverBar />
+    <ApprovalPrompt />
+    <NewPinGate />
     <QueryClientProvider client={qc}><App /></QueryClientProvider>
   </>,
 );

@@ -11,7 +11,7 @@ test.describe.configure({ mode: 'serial' });
 test.beforeAll(async () => { await printer.reset(); });
 
 test('waiter logs in and sees all tables free', async ({ browser }) => {
-  const { page, context } = await newSession(browser, 'waiter', 'Ravi', '1111');
+  const { page, context } = await newSession(browser, 'waiter', 'Ravi', '111111');
   await expect(page).toHaveURL(/\/waiter$/);
   await expect(page.getByText('Select Table')).toBeVisible();
   for (const t of ['T1', 'T2', 'T3', 'T4']) {
@@ -21,7 +21,7 @@ test('waiter logs in and sees all tables free', async ({ browser }) => {
 });
 
 test('first order on T1 prints "KOT #1" with the right table, waiter and items', async ({ browser, request }) => {
-  const { page, context } = await newSession(browser, 'waiter', 'Ravi', '1111');
+  const { page, context } = await newSession(browser, 'waiter', 'Ravi', '111111');
   await waiterOrder(page, 'T1', [{ name: 'Masala Dosa', qty: 2 }, { name: 'Paneer Tikka', qty: 1 }]);
   if (CLOUD) {
     // The cloud prints nothing itself: the ticket is kept and waits for the shop PC's agent. (The paper itself is tested
@@ -41,7 +41,7 @@ test('first order on T1 prints "KOT #1" with the right table, waiter and items',
 });
 
 test('item 9 – a second order on the same table prints "KOT #2" (not "KOT #1" again)', async ({ browser, request }) => {
-  const { page, context } = await newSession(browser, 'waiter', 'Ravi', '1111');
+  const { page, context } = await newSession(browser, 'waiter', 'Ravi', '111111');
   // T1 is occupied now, and the waiter can still add another order to it
   await expect(async () => {
     await page.goto('/waiter');

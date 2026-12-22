@@ -12,7 +12,7 @@ const { Cloud, Pc, FakePrinter, PEPPER, sleep, assertOk, waitFor, psql } = requi
 
 const describeIf = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 
-/** cloud with admin PIN 4821, a waiter (PIN 1111), a table T1 and one dish; a paired PC printing on the fake printer */
+/** cloud with admin PIN 482115, a waiter (PIN 111111), a table T1 and one dish; a paired PC printing on the fake printer */
 async function shop(t) {
   const printer = await new FakePrinter().start();
   t.after(() => printer.stop());
@@ -20,9 +20,9 @@ async function shop(t) {
   t.after(() => cloud.stop());
   await cloud.start();
   const a0 = await cloud.adminToken('0000');
-  assertOk(await cloud.api('PATCH', '/api/auth/me/pin', { newPin: '4821' }, a0.token), 'change the admin PIN');
-  const token = (await cloud.adminToken('4821')).token;
-  const waiter = assertOk(await cloud.api('POST', '/api/auth/users', { name: 'Ravi', role: 'waiter', pin: '1111' }, token), 'add a waiter');
+  assertOk(await cloud.api('PATCH', '/api/auth/me/pin', { newPin: '482115' }, a0.token), 'change the admin PIN');
+  const token = (await cloud.adminToken('482115')).token;
+  const waiter = assertOk(await cloud.api('POST', '/api/auth/users', { name: 'Ravi', role: 'waiter', pin: '111111' }, token), 'add a waiter');
   const table = assertOk(await cloud.api('POST', '/api/tables', { name: 'T1', capacity: 4 }, token), 'add a table');
   const cat = assertOk(await cloud.api('POST', '/api/menu/categories', { name: 'Breads' }, token), 'add a category');
   const item = assertOk(await cloud.api('POST', '/api/menu/items', { categoryId: cat.id, name: 'Butter Naan', basePrice: 60, isVeg: true, cgstRate: 2.5, sgstRate: 2.5 }, token), 'add a dish');
@@ -38,7 +38,7 @@ async function shop(t) {
     const r = await waitFor(async () => { const x = await node.api('POST', '/api/auth/login', { userId, pin }); return x.status < 300 ? x : null; }, `log in on ${node instanceof Cloud ? 'the cloud' : 'the PC'}`, 30_000);
     return r.body.token;
   };
-  const pcAdmin = await login(pc, a0.adminId, '4821');
+  const pcAdmin = await login(pc, a0.adminId, '482115');
   const slot = { connection: 'network', host: '127.0.0.1', port: printer.port, windowsPrinter: '', comPort: '', baudRate: 9600, paper: '80', autoBrowserPrint: false, printStyle: 'text', rupeeAsRs: true, codePage: 0 };
   assertOk(await pc.api('PUT', '/api/print/setup', { sameForBoth: true, kitchen: slot, bill: { ...slot }, stations: [] }, pcAdmin), 'set the PC printer');
   await waitFor(async () => (await pc.api('GET', '/api/menu/items', null, pcAdmin)).body?.some?.((i) => i.name === 'Butter Naan'), 'the copy on the PC');
@@ -58,7 +58,7 @@ describeIf('stage D: emergency on the shop PC, then back to the cloud', () => {
     await waitFor(async () => (await local(s.pc)).cloudReachable === false, 'the PC to notice the cloud is gone');
 
     // the waiter logs in ON THE PC with the PIN that was set on the cloud, and orders
-    const wTok = await s.login(s.pc, s.waiter.id, '1111');
+    const wTok = await s.login(s.pc, s.waiter.id, '111111');
     const key = crypto.randomUUID();
     const order = assertOk(await s.pc.api('POST', '/api/orders', { idempotencyKey: key, orderType: 'dine_in', tableId: s.table.id, items: [{ menuItemId: s.item.id, qty: 3 }] }, wTok), 'order on the PC');
 
@@ -76,7 +76,7 @@ describeIf('stage D: emergency on the shop PC, then back to the cloud', () => {
     await s.cloud.start();
     await waitFor(async () => (await local(s.pc)).pendingUpload === 0 && (await local(s.pc)).cloudReachable, 'everything handed back', 40_000);
 
-    const tok = (await s.cloud.adminToken('4821')).token;
+    const tok = (await s.cloud.adminToken('482115')).token;
     const orders = assertOk(await s.cloud.api('GET', '/api/orders', null, tok), 'list orders on the cloud');
     assert.equal(orders.filter((o) => o.idempotencyKey === key).length, 1, 'the PC order is missing on the cloud or is there twice');
     const bills = assertOk(await s.cloud.api('GET', '/api/bills', null, tok), 'list bills on the cloud');
@@ -102,19 +102,19 @@ describeIf('stage D: emergency on the shop PC, then back to the cloud', () => {
   test('the same order sent to both sides (the answer was lost) is kept ONCE and the owner is told', async (t) => {
     const s = await shop(t);
     const key = crypto.randomUUID();
-    const wCloud = await s.login(s.cloud, s.waiter.id, '1111');
+    const wCloud = await s.login(s.cloud, s.waiter.id, '111111');
     // the cloud saves it...
     assertOk(await s.cloud.api('POST', '/api/orders', { idempotencyKey: key, orderType: 'takeaway', items: [{ menuItemId: s.item.id, qty: 1 }] }, wCloud), 'order on the cloud');
     // ...but the phone never heard, the cloud dropped out, and the phone sent the same order to the PC
     await s.pc.api('POST', '/api/standby-pc/pause', { paused: true }, s.pcAdmin);   // the PC has not copied it yet
     await s.cloud.stop();
-    const wPc = await s.login(s.pc, s.waiter.id, '1111');
+    const wPc = await s.login(s.pc, s.waiter.id, '111111');
     const pcOrder = assertOk(await s.pc.api('POST', '/api/orders', { idempotencyKey: key, orderType: 'takeaway', items: [{ menuItemId: s.item.id, qty: 1 }] }, wPc), 'same order on the PC');
     await s.cloud.start();
     await s.pc.api('POST', '/api/standby-pc/pause', { paused: false }, s.pcAdmin);
     await waitFor(async () => (await local(s.pc)).pendingUpload === 0 && (await local(s.pc)).cloudReachable, 'handed back', 40_000);
 
-    const tok = (await s.cloud.adminToken('4821')).token;
+    const tok = (await s.cloud.adminToken('482115')).token;
     const orders = assertOk(await s.cloud.api('GET', '/api/orders', null, tok), 'list orders');
     assert.equal(orders.filter((o) => o.idempotencyKey === key).length, 1, 'the order is on the cloud twice');
     const conflicts = assertOk(await s.cloud.api('GET', '/api/conflicts', null, tok), 'list conflicts');
@@ -136,7 +136,7 @@ describeIf('stage D: emergency on the shop PC, then back to the cloud', () => {
     await s.cloud.start();
     await waitFor(async () => (await local(s.pc)).pendingUpload === 0 && (await local(s.pc)).cloudReachable, 'handed back', 40_000);
 
-    const tok = (await s.cloud.adminToken('4821')).token;
+    const tok = (await s.cloud.adminToken('482115')).token;
     const price = async (node, tk) => (await node.api('GET', '/api/menu/items', null, tk)).body.find((i) => i.id === s.item.id).basePrice;
     assert.equal(await price(s.cloud, tok), 60, 'the cloud price changed without the owner choosing');
     const [c] = assertOk(await s.cloud.api('GET', '/api/conflicts', null, tok), 'list conflicts');
@@ -156,7 +156,7 @@ describeIf('stage D: emergency on the shop PC, then back to the cloud', () => {
 
   test("a table freed on the PC while the cloud still has an open order on it keeps the cloud's state", async (t) => {
     const s = await shop(t);
-    const wCloud = await s.login(s.cloud, s.waiter.id, '1111');
+    const wCloud = await s.login(s.cloud, s.waiter.id, '111111');
     assertOk(await s.cloud.api('POST', '/api/orders', { idempotencyKey: crypto.randomUUID(), orderType: 'dine_in', tableId: s.table.id, items: [{ menuItemId: s.item.id, qty: 1 }] }, wCloud), 'order on T1 on the cloud');
     await waitFor(async () => (await s.pc.api('GET', `/api/tables/${s.table.id}`, null, s.pcAdmin)).body?.status === 'occupied', 'T1 occupied on the PC');
     await s.cloud.stop();
@@ -167,7 +167,7 @@ describeIf('stage D: emergency on the shop PC, then back to the cloud', () => {
     await s.cloud.start();
     await waitFor(async () => (await local(s.pc)).pendingUpload === 0 && (await local(s.pc)).cloudReachable, 'handed back', 40_000);
 
-    const tok = (await s.cloud.adminToken('4821')).token;
+    const tok = (await s.cloud.adminToken('482115')).token;
     assert.equal((await s.cloud.api('GET', `/api/tables/${s.table.id}`, null, tok)).body.status, 'occupied', 'the cloud lost its open table');
     const [c] = assertOk(await s.cloud.api('GET', '/api/conflicts', null, tok), 'list conflicts');
     assert.equal(c.kind, 'table');
@@ -176,7 +176,7 @@ describeIf('stage D: emergency on the shop PC, then back to the cloud', () => {
 
   test('records are only added: a finished bill on the cloud is never changed by the PC (only a void passes)', async (t) => {
     const s = await shop(t);
-    const wCloud = await s.login(s.cloud, s.waiter.id, '1111');
+    const wCloud = await s.login(s.cloud, s.waiter.id, '111111');
     const order = assertOk(await s.cloud.api('POST', '/api/orders', { idempotencyKey: crypto.randomUUID(), orderType: 'takeaway', items: [{ menuItemId: s.item.id, qty: 2 }] }, wCloud), 'order');
     const bill = assertOk(await s.cloud.api('POST', '/api/bills', { orderId: order.id }, s.token), 'bill on the cloud');
     // a PC that sends a tampered copy of that bill

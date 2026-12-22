@@ -13,13 +13,13 @@ test.describe.configure({ mode: 'serial' });
 test.beforeAll(async ({ browser }) => { await baselineBeforeAll(browser); });
 
 test('printer off: red "Kitchen printer not working" bar, ticket kept in the queue; printer back → prints by itself, bar goes', async ({ browser }) => {
-  const pos = await newSession(browser, 'pos', 'Meena', '2222');
+  const pos = await newSession(browser, 'pos', 'Meena', '222222');
   await pos.page.goto('/pos/tables');
   await expect(pos.page.getByTestId('print-banner')).toHaveCount(0);       // all fine at the start
 
   await printer.reset();
   await printer.offline();
-  const w = await newSession(browser, 'waiter', 'Ravi', '1111');
+  const w = await newSession(browser, 'waiter', 'Ravi', '111111');
   await waiterOrder(w.page, 'T4', [{ name: 'Lassi', qty: 3 }]);              // the waiter is not blocked
   await w.context.close();
 
@@ -49,11 +49,11 @@ test('printer off: red "Kitchen printer not working" bar, ticket kept in the que
 });
 
 test('printer off again: "Print this KOT in the browser instead" shows the KOT page and the ticket is not printed twice later', async ({ browser }) => {
-  const pos = await newSession(browser, 'pos', 'Meena', '2222');
+  const pos = await newSession(browser, 'pos', 'Meena', '222222');
   await pos.page.goto('/pos/tables');
   await printer.reset();
   await printer.offline();
-  const w = await newSession(browser, 'waiter', 'Ravi', '1111');
+  const w = await newSession(browser, 'waiter', 'Ravi', '111111');
   await waiterOrder(w.page, 'T4', [{ name: 'Dal Makhani', qty: 2 }]);
   await w.context.close();
 

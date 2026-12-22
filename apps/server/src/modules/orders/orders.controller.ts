@@ -1,3 +1,4 @@
+import { Perm, PermGuard } from '../access/perm.guard';
 import {
   Controller, Get, Post, Patch, Param, Body, Query, UseGuards,
   BadRequestException,
@@ -85,6 +86,7 @@ export class OrdersController {
   }
 
   @Post()
+  @UseGuards(PermGuard) @Perm('order.take')
   placeOrder(
     @Body() body: {
       idempotencyKey: string;
@@ -105,6 +107,7 @@ export class OrdersController {
   }
 
   @Post(':id/items')
+  @UseGuards(PermGuard) @Perm('order.modifyItem')
   addItems(
     @Param('id') id: string,
     @Body() body: { items: WebOrderItem[] },
@@ -113,6 +116,7 @@ export class OrdersController {
   }
 
   @Patch(':id/items/cancel')
+  @UseGuards(PermGuard) @Perm('order.cancelItem')
   cancelItems(
     @Param('id') id: string,
     @Body() body: { itemIds: string[] },
@@ -121,11 +125,13 @@ export class OrdersController {
   }
 
   @Patch(':id/complete')
+  @UseGuards(PermGuard) @Perm('order.complete')
   complete(@Param('id') id: string) {
     return this.orders.completeOrder(id);
   }
 
   @Patch('table/:tableId/release')
+  @UseGuards(PermGuard) @Perm('table.free')
   releaseTable(@Param('tableId') tableId: string) {
     this.orders.releaseTable(tableId);
     return { ok: true };

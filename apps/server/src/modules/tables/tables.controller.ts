@@ -1,3 +1,4 @@
+import { Perm, PermGuard } from '../access/perm.guard';
 import {
   Controller,
   Get,
@@ -9,7 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { TablesService } from './tables.service';
-import { JwtAuthGuard, RolesGuard, Roles } from '../auth/guards';
+import { JwtAuthGuard } from '../auth/guards';
 import {
   IsString, IsNumber, Min, Max, MinLength, MaxLength, IsArray, ArrayMinSize, ArrayMaxSize, ValidateNested,
 } from 'class-validator';
@@ -47,29 +48,25 @@ export class TablesController {
   }
 
   @Post()
-  @UseGuards(RolesGuard)
-  @Roles('admin')
+  @UseGuards(PermGuard) @Perm('table.manage')
   create(@Body() dto: CreateTableDto) {
     return this.tables.create(dto.name, dto.capacity);
   }
 
   @Post('bulk')
-  @UseGuards(RolesGuard)
-  @Roles('admin')
+  @UseGuards(PermGuard) @Perm('table.manage')
   bulkCreate(@Body() dto: BulkCreateDto) {
     return this.tables.bulkCreate(dto.tables);
   }
 
   @Patch(':id')
-  @UseGuards(RolesGuard)
-  @Roles('admin')
+  @UseGuards(PermGuard) @Perm('table.manage')
   update(@Param('id') id: string, @Body() dto: CreateTableDto) {
     return this.tables.update(id, dto.name, dto.capacity);
   }
 
   @Delete(':id')
-  @UseGuards(RolesGuard)
-  @Roles('admin')
+  @UseGuards(PermGuard) @Perm('table.manage')
   delete(@Param('id') id: string) {
     this.tables.delete(id);
     return { ok: true };

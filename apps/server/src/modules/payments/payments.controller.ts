@@ -1,8 +1,9 @@
+import { Perm, PermGuard } from '../access/perm.guard';
 import {
   Controller, Get, Post, Param, Body, Query, UseGuards,
 } from '@nestjs/common';
 import { PaymentsService } from './payments.service';
-import { JwtAuthGuard, RolesGuard, Roles, CurrentUser } from '../auth/guards';
+import { JwtAuthGuard, CurrentUser } from '../auth/guards';
 import type { JwtPayload } from '../auth/auth.service';
 import type { PaymentMethod } from '@restrobill/shared';
 
@@ -17,7 +18,7 @@ export class PaymentsController {
   }
 
   @Post('bill/:billId')
-  @UseGuards(RolesGuard) @Roles('admin', 'cashier')
+  @UseGuards(PermGuard) @Perm('payment.record')
   create(
     @Param('billId') billId: string,
     @Body() body: { method: PaymentMethod; amount: number },
@@ -26,7 +27,7 @@ export class PaymentsController {
   }
 
   @Post(':id/confirm')
-  @UseGuards(RolesGuard) @Roles('admin', 'cashier')
+  @UseGuards(PermGuard) @Perm('payment.record')
   confirm(
     @Param('id') id: string,
     @Body() body: { upiRef?: string },
@@ -36,7 +37,7 @@ export class PaymentsController {
   }
 
   @Get('upi-qr')
-  @UseGuards(RolesGuard) @Roles('admin', 'cashier')
+  @UseGuards(PermGuard) @Perm('payment.record')
   upiQr(@Query('billId') billId: string, @Query('amount') amount: string) {
     return this.payments.generateUpiQr(billId, parseInt(amount, 10));
   }

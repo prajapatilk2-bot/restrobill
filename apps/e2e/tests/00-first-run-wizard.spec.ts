@@ -1,6 +1,6 @@
 /**
  * Part 0 – the first-run wizard (opened after install) and the staff link + QR page.
- * Runs FIRST, like on a real new PC: it forces the admin PIN away from the default 0000 (to 4821 here);
+ * Runs FIRST, like on a real new PC: it forces the admin PIN away from the default 0000 (to 482115 here);
  * every later test logs in with that new PIN.
  */
 import { test, expect } from '@playwright/test';
@@ -18,15 +18,15 @@ test('the wizard forces a new PIN: 0000, mismatching and too-short PINs are refu
   await page.getByTestId('save-pin').click();
   await expect(page.getByText('Please choose a PIN other than 0000.').last()).toBeVisible();
 
-  await page.getByTestId('new-pin').fill('4821');
-  await page.getByTestId('new-pin-2').fill('4822');
+  await page.getByTestId('new-pin').fill('482115');
+  await page.getByTestId('new-pin-2').fill('482216');
   await page.getByTestId('save-pin').click();
   await expect(page.getByText('The two PINs are not the same.').last()).toBeVisible();
 
-  await page.getByTestId('new-pin').fill('12');
-  await page.getByTestId('new-pin-2').fill('12');
+  await page.getByTestId('new-pin').fill('4821');
+  await page.getByTestId('new-pin-2').fill('4821');
   await page.getByTestId('save-pin').click();
-  await expect(page.getByText('The PIN must be 4 to 8 digits.').last()).toBeVisible();
+  await expect(page.getByText('The PIN must be 6 digits.').last()).toBeVisible();
 });
 
 test('wizard: new PIN → restaurant name → printer → skip cloud → staff link and QR → Admin', async ({ page }) => {
@@ -34,8 +34,8 @@ test('wizard: new PIN → restaurant name → printer → skip cloud → staff l
   // on the cloud the very first login also needs the setup key (the test server is started with one)
   await expect(page.getByTestId('new-pin')).toBeVisible();
   if (process.env.SETUP_KEY && await page.getByTestId('welcome-setup-key').count()) await page.getByTestId('welcome-setup-key').fill(process.env.SETUP_KEY);
-  await page.getByTestId('new-pin').fill('4821');
-  await page.getByTestId('new-pin-2').fill('4821');
+  await page.getByTestId('new-pin').fill('482115');
+  await page.getByTestId('new-pin-2').fill('482115');
   await page.getByTestId('save-pin').click();
 
   await expect(page.getByText('Step 2 – Your restaurant')).toBeVisible();
@@ -71,7 +71,7 @@ test('the default PIN 0000 no longer works; the new PIN does; the restaurant nam
   await page.getByRole('button', { name: 'Login', exact: true }).click();
   await expect(page.getByText(/Invalid|incorrect|wrong/i).first()).toBeVisible();
 
-  await login(page, 'admin', 'Admin', '4821');
+  await login(page, 'admin', 'Admin', '482115');
   await expect(page).toHaveURL(/\/admin\/dashboard/);
   await page.goto('/admin/settings');
   await expect(page.getByLabel('Restaurant Name')).toHaveValue('Wizard Cafe');

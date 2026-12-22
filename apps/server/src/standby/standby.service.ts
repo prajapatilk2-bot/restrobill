@@ -206,7 +206,7 @@ export class StandbyService implements OnModuleInit, OnModuleDestroy {
     // From now on every change made ON this PC is recorded, so what is done here during an emergency can be handed back
     // to the cloud. Changes copied FROM the cloud are marked as such and never sent back.
     this.db.raw.prepare('DELETE FROM sync_outbox').run();
-    this.db.raw.prepare('UPDATE sync_flags SET paired=1, applying_cloud=0 WHERE id=1').run();
+    this.db.raw.prepare('UPDATE sync_flags SET paired=1, core_capture=1, applying_cloud=0 WHERE id=1').run();
     this.logger.log(`Paired with the cloud at ${url}. Copying the restaurant now.`);
 
     void this.pullOnce().catch(() => undefined); // do not make the owner wait for the first copy
@@ -216,7 +216,7 @@ export class StandbyService implements OnModuleInit, OnModuleDestroy {
   unpair(): StandbyStatus {
     const waiting = this.pendingUploadCount();
     if (waiting > 0) this.logger.warn(`Unpairing with ${waiting} change(s) not handed to the cloud yet. They stay on this PC only.`);
-    this.db.raw.prepare('UPDATE sync_flags SET paired=0 WHERE id=1').run();
+    this.db.raw.prepare('UPDATE sync_flags SET paired=0, core_capture=0 WHERE id=1').run();
     this.db.raw.prepare('DELETE FROM sync_outbox').run();
     this.delCfg('down_since', 'url', 'token', 'device_ref', 'pepper', 'label', 'paired_at', 'after', 'pins_version', 'last_error', 'last_ok', 'head', 'paused');
     this.logger.log('Standby pairing removed. This PC keeps the data it has.');
@@ -457,8 +457,10 @@ export class StandbyService implements OnModuleInit, OnModuleDestroy {
     raw.pragma('foreign_keys = OFF');
     try {
       this.db.transaction(() => {
+        raw.prepare('UPDATE sync_flags SET maintenance=1 WHERE id=1').run();
         for (const t of REPLACED_ON_PAIRING) raw.prepare(`DELETE FROM ${t}`).run();
         raw.prepare('DELETE FROM whatsapp_queue').run();
+        raw.prepare('UPDATE sync_flags SET maintenance=0 WHERE id=1').run();
       });
     } finally {
       raw.pragma('foreign_keys = ON');

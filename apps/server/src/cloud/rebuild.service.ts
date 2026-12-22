@@ -3,6 +3,7 @@ import { DatabaseService } from '../database/database.service';
 import { SafeStoreService } from './safe-store';
 import { applyDoc, resetColumnCache } from './apply-doc';
 import { ALL_SPECS } from './entities';
+import { CORE_ENTITIES } from '../modules/sync/core-entities';
 import * as bcrypt from 'bcryptjs';
 import { openPinHash, unusablePinHash, PinVaultError } from './pin-vault';
 
@@ -15,6 +16,7 @@ import { openPinHash, unusablePinHash, PinVaultError } from './pin-vault';
  * Children are listed before their parents.
  */
 export const OWNED_TABLES = [
+  ...CORE_ENTITIES.map((e) => e.table),
   'whatsapp_queue',
   'print_jobs',
   'printer_setup',
@@ -109,7 +111,7 @@ export class CloudRebuildService {
     this.db.transaction(() => {
       // Capture is off while rebuilding: these writes are what PostgreSQL
       // already has, so they must not be queued to be written back.
-      raw.prepare('UPDATE sync_flags SET paired=0, cloud_primary=0 WHERE id=1').run();
+      raw.prepare('UPDATE sync_flags SET paired=0, cloud_primary=0, core_capture=0, maintenance=1 WHERE id=1').run();
 
       for (const t of OWNED_TABLES) {
         try {
@@ -166,7 +168,7 @@ export class CloudRebuildService {
       // Everything in the working copy is already durable, so start the change
       // log clean and turn capture back on for real work.
       raw.prepare('DELETE FROM sync_outbox').run();
-      raw.prepare('UPDATE sync_flags SET paired=1, cloud_primary=1 WHERE id=1').run();
+      raw.prepare('UPDATE sync_flags SET paired=1, cloud_primary=1, core_capture=1, maintenance=0 WHERE id=1').run();
     });
 
     if (report.skipped.length > 0) {

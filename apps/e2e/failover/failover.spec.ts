@@ -35,9 +35,9 @@ async function shop() {
   const cloud = new Cloud({ env: TIMING });
   await cloud.start();
   const a0 = await cloud.adminToken('0000');
-  await cloud.api('PATCH', '/api/auth/me/pin', { newPin: '4821' }, a0.token);
-  const token = (await cloud.adminToken('4821')).token;
-  const waiter = (await cloud.api('POST', '/api/auth/users', { name: 'Ravi', role: 'waiter', pin: '1111' }, token)).body;
+  await cloud.api('PATCH', '/api/auth/me/pin', { newPin: '482115' }, a0.token);
+  const token = (await cloud.adminToken('482115')).token;
+  const waiter = (await cloud.api('POST', '/api/auth/users', { name: 'Ravi', role: 'waiter', pin: '111111' }, token)).body;
   const table = (await cloud.api('POST', '/api/tables', { name: 'T1', capacity: 4 }, token)).body;
   const cat = (await cloud.api('POST', '/api/menu/categories', { name: 'Breads' }, token)).body;
   await cloud.api('POST', '/api/menu/items', { categoryId: cat.id, name: 'Butter Naan', basePrice: 6000, isVeg: true, cgstRate: 2.5, sgstRate: 2.5 }, token);
@@ -49,7 +49,7 @@ async function shop() {
   const paired = await pc.api('POST', '/api/standby-pc/pair', { cloudUrl: cloud.url(''), code, secret: PEPPER, label: 'Counter PC' }, pcT0);
   expect(paired.status, JSON.stringify(paired.body)).toBeLessThan(300);
   const pcAdmin = await waitFor(async () => {
-    const r = await pc.api('POST', '/api/auth/login', { userId: a0.adminId, pin: '4821' });
+    const r = await pc.api('POST', '/api/auth/login', { userId: a0.adminId, pin: '482115' });
     return r.status < 300 ? r.body.token : null;
   }, 'the copy on the PC', 30_000);
   const slot = { connection: 'network', host: '127.0.0.1', port: printer.port, windowsPrinter: '', comPort: '', baudRate: 9600, paper: '80', autoBrowserPrint: false, printStyle: 'text', rupeeAsRs: true, codePage: 0 };
@@ -63,7 +63,7 @@ async function shop() {
 test('the cloud dies in the middle of "Send Order": the screen moves to the shop PC, the order is made ONCE, and it comes back', async ({ page }) => {
   const s = await shop();
   try {
-    await uiLogin(page, s.cloud.url(''), 'Ravi', '1111');
+    await uiLogin(page, s.cloud.url(''), 'Ravi', '111111');
     await expect(page.getByTestId('status-light')).toHaveAttribute('data-mode', 'ok');
     await expect(page.getByTestId('status-light')).toHaveText(/Cloud/);
 
@@ -96,14 +96,14 @@ test('the cloud dies in the middle of "Send Order": the screen moves to the shop
     await expect(page.getByTestId('queue-banner')).toContainText('1 order');
 
     // staff log in on the PC with the same PIN (it works with the cloud gone); the waiting order is sent by itself
-    await uiLogin(page, s.pc.url(''), 'Ravi', '1111');
+    await uiLogin(page, s.pc.url(''), 'Ravi', '111111');
     await expect(page.getByTestId('queue-banner')).toHaveCount(0, { timeout: 20_000 });
     const kot = await waitFor(async () => (await s.printer.jobs()).find((j: { text: string }) => /KOT #L1\b/.test(j.text)), 'KOT #L1 printed by the shop PC');
     expect(kot.text).toContain('2x Butter Naan');
     expect(kot.text).toMatch(/Table:\s+T1/);
 
     // the order on the PC has the identity the waiter's phone gave it
-    const pcAdminTok = (await s.pc.api('POST', '/api/auth/login', { userId: s.adminId, pin: '4821' })).body.token;
+    const pcAdminTok = (await s.pc.api('POST', '/api/auth/login', { userId: s.adminId, pin: '482115' })).body.token;
     const pcOrders = (await s.pc.api('GET', '/api/orders', null, pcAdminTok)).body as { idempotencyKey: string }[];
     expect(pcOrders.filter((o) => o.idempotencyKey === keySent)).toHaveLength(1);
 
@@ -116,7 +116,7 @@ test('the cloud dies in the middle of "Send Order": the screen moves to the shop
     await expect(page.getByTestId('status-light')).toHaveAttribute('data-mode', 'ok', { timeout: 20_000 });
 
     // exactly ONE order on the cloud, with its L ticket, and nothing for the owner to settle
-    const tok = (await s.cloud.adminToken('4821')).token;
+    const tok = (await s.cloud.adminToken('482115')).token;
     const orders = (await s.cloud.api('GET', '/api/orders', null, tok)).body as { idempotencyKey: string }[];
     expect(orders.filter((o) => o.idempotencyKey === keySent)).toHaveLength(1);
     expect((await s.cloud.api('GET', '/api/conflicts', null, tok)).body).toHaveLength(0);
@@ -131,7 +131,7 @@ test('the cloud dies in the middle of "Send Order": the screen moves to the shop
 test('a slow cold start shows "Cloud is waking up" and does NOT move the screen or lose anything', async ({ page }) => {
   const s = await shop();
   try {
-    await uiLogin(page, s.cloud.url(''), 'Ravi', '1111');
+    await uiLogin(page, s.cloud.url(''), 'Ravi', '111111');
     await expect(page.getByTestId('status-light')).toHaveAttribute('data-mode', 'ok');
     // the cloud is asleep: it holds the request for 9 seconds before answering (longer than the 4 s switch time)
     await page.route('**/api/healthz**', async (route) => {
@@ -152,7 +152,7 @@ test('a slow cold start shows "Cloud is waking up" and does NOT move the screen 
 test('"Use local server now" moves the screen to the shop PC at once', async ({ page }) => {
   const s = await shop();
   try {
-    await uiLogin(page, s.cloud.url(''), 'Ravi', '1111');
+    await uiLogin(page, s.cloud.url(''), 'Ravi', '111111');
     await page.route('**/api/healthz**', (route) => route.abort('connectionfailed'));
     await expect(page.getByTestId('use-local-now')).toBeVisible({ timeout: 15_000 });
     await page.getByTestId('use-local-now').click();
@@ -167,7 +167,7 @@ test('"Use local server now" moves the screen to the shop PC at once', async ({ 
 test('the owner settles a price changed on the shop PC on the Conflicts screen; "Free or paid?" shows the outage', async ({ page }) => {
   const s = await shop();
   try {
-    const pcAdmin = (await s.pc.api('POST', '/api/auth/login', { userId: s.adminId, pin: '4821' })).body.token;
+    const pcAdmin = (await s.pc.api('POST', '/api/auth/login', { userId: s.adminId, pin: '482115' })).body.token;
     const items = (await s.pc.api('GET', '/api/menu/items', null, pcAdmin)).body as { id: string; name: string }[];
     const naan = items.find((i) => i.name === 'Butter Naan')!;
 
@@ -182,7 +182,7 @@ test('the owner settles a price changed on the shop PC on the Conflicts screen; 
     await page.getByRole('button', { name: 'Load Staff List' }).click();
     const select = page.locator('select').first();
     await select.selectOption({ value: (await select.locator('option', { hasText: /^Admin \(/ }).first().getAttribute('value'))! });
-    await page.getByPlaceholder('Enter PIN').fill('4821');
+    await page.getByPlaceholder('Enter PIN').fill('482115');
     await page.getByRole('button', { name: 'Login', exact: true }).click();
     await page.waitForFunction(() => !!localStorage.getItem('token'));
 
@@ -195,7 +195,7 @@ test('the owner settles a price changed on the shop PC on the Conflicts screen; 
     await row.getByTestId('use-pc').click();
     await expect(page.getByText("The shop PC's version is used now")).toBeVisible();
     await expect(page.getByTestId('no-conflicts')).toBeVisible();
-    const tok = (await s.cloud.adminToken('4821')).token;
+    const tok = (await s.cloud.adminToken('482115')).token;
     const price = ((await s.cloud.api('GET', '/api/menu/items', null, tok)).body as { name: string; basePrice: number }[]).find((i) => i.name === 'Butter Naan')!.basePrice;
     expect(price).toBe(9000);
 

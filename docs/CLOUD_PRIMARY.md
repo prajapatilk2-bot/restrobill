@@ -546,3 +546,17 @@ and on again). `render.yaml` now deploys the **whole app** (`apps/server` + the 
 - **The free plans' limits over a month** (Neon's awake hours with the shop PC polling).
 - **A real phone, real Wi-Fi and the https-to-http jump**, as in stage D.
 - Existing restaurants: **old bills on the shop PC are not carried to the cloud** (they stay in the PC's backup). The guide says so.
+
+## 18. Records added by the core features (phase 1 and later)
+
+Every new table joins the rules above through one list, `apps/server/src/modules/sync/core-entities.ts`:
+
+| Record | Kept on the cloud, copied to the PC | When the PC hands it back |
+|---|---|---|
+| role, rule/setting (`app_config`), salary | yes | different on both sides → **Conflicts screen** |
+| salary request, approval | yes | added once; a decision (pending → approved/rejected) is filled in once, never undone |
+| audit line | yes | added once; can never be changed (the database refuses edits) |
+
+These records are captured only on the cloud and on a PC paired with it (`sync_flags.core_capture`), never sent to
+the older owner-report cloud. Bill, KOT and refund numbers keep the C (cloud) and L (shop PC) series.
+

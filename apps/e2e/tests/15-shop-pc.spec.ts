@@ -9,7 +9,7 @@ import { login } from '../support/helpers';
 
 test('Shop PC screen: the face that matches this server works and speaks plainly', async ({ page, request }) => {
   const info = (await (await request.get('/api/setup/info')).json()) as { role?: 'cloud' | 'local' };
-  await login(page, 'admin', 'Admin', '4821');
+  await login(page, 'admin', 'Admin', '482115');
   await page.goto('/admin/standby');
 
   if (info.role === 'cloud') {

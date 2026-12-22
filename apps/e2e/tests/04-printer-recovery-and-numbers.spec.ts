@@ -10,7 +10,7 @@ test('printer off: the order is still taken; when the printer is back the KOT pr
   if (CLOUD) {
     // The cloud has no printer. The order is taken and its ticket is kept for the shop PC's agent. (A printer that is off,
     // and the ticket coming out once when it is back, is tested with real processes in apps/server/test/cloud-stage-c.test.js.)
-    const { page, context } = await newSession(browser, 'waiter', 'Ravi', '1111');
+    const { page, context } = await newSession(browser, 'waiter', 'Ravi', '111111');
     const before = (await cloudKotJobs(request)).length;
     await waiterOrder(page, 'T3', [{ name: 'Lassi', qty: 1 }]);
     await expect.poll(async () => (await cloudKotJobs(request)).length, { timeout: 15_000 }).toBe(before + 1);
@@ -20,7 +20,7 @@ test('printer off: the order is still taken; when the printer is back the KOT pr
   const before = (await printer.history()).length;
   await printer.offline();
   try {
-    const { page, context } = await newSession(browser, 'waiter', 'Ravi', '1111');
+    const { page, context } = await newSession(browser, 'waiter', 'Ravi', '111111');
     await waiterOrder(page, 'T3', [{ name: 'Lassi', qty: 1 }]);   // waiter still gets "Order sent to kitchen!"
     await page.waitForTimeout(3000);
     expect((await printer.history()).length).toBe(before);          // nothing printed while the printer is off

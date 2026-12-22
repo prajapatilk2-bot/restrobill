@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { DOC_BUILDERS } from '../modules/sync/sync-entities';
+import { coreEntity, type CoreEntity } from '../modules/sync/core-entities';
 import { ENTITY_SPECS, applyDoc, deleteDoc, insertIfMissing } from './apply-doc';
 import { SafeStoreService } from './safe-store';
 
@@ -109,7 +110,11 @@ export class UploadService {
       case 'bill': return this.bill(d, res, conflicts, skipped);
       case 'payment': return this.payment(d, res);
       case 'table': return this.table(d, res, conflicts);
-      default: return this.edit(d, res, conflicts);
+      default: {
+        const core = coreEntity(d.type);
+        if (core && core.merge !== 'edit') return this.addOnly(core, d, res);
+        return this.edit(d, res, conflicts);
+      }
     }
   }
 
@@ -253,6 +258,22 @@ export class UploadService {
     res.applied += 1;
   }
 
+  // ─── audit entries, approvals, requests: added, and a decision is filled in once ──
+
+  private addOnly(core: CoreEntity, d: UploadDoc, res: UploadResult): void {
+    const raw = this.db.raw;
+    const doc = d.doc as Doc;
+    const have = raw.prepare(`SELECT * FROM ${core.table} WHERE id=?`).get(d.id) as Doc | undefined;
+    if (!have) { insertIfMissing(raw, core.table, doc); res.applied += 1; return; }
+    res.alreadyHad += 1;
+    const st = core.status;
+    if (!st) return;
+    if (have[st.column] === st.open && doc[st.column] !== st.open) {
+      const cols = [st.column, ...st.fill];
+      raw.prepare(`UPDATE ${core.table} SET ${cols.map((c) => `${c}=?`).join(', ')} WHERE id=?`).run(...cols.map((c) => (doc[c] as string | null) ?? null), d.id);
+    }
+  }
+
   // ─── menu, staff, settings: never merged silently ──────────────────────────
 
   private edit(d: UploadDoc, res: UploadResult, conflicts: PendingConflict[]): void {
@@ -263,6 +284,8 @@ export class UploadService {
     if (cloud && sameContent(cloud, pc)) { res.alreadyHad += 1; return; }
     const what: Record<string, string> = { menu_category: 'menu category', menu_item: 'menu item', user: 'staff member', settings: 'settings' };
     const name = String(pc.name ?? pc.restaurant_name ?? '');
+    const core = coreEntity(d.type);
+    if (core) what[d.type] = core.label;
     conflicts.push({
       entityType: d.type, entityId: d.id, kind: 'edit',
       summary: cloud
