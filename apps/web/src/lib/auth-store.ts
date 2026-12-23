@@ -6,6 +6,9 @@ interface AuthState {
   token: string | null;
   user: User | null;
   isLoading: boolean;
+  /** the PIN is shorter than the restaurant's rule: a new one of this length must be chosen now */
+  newPinLength: number | null;
+  pinChanged: () => void;
   /** returns true when the person must now choose a new PIN */
   login: (userId: string, pin: string, setupKey?: string) => Promise<boolean>;
   logout: () => void;
@@ -16,17 +19,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   token: localStorage.getItem('token'),
   user: null,
   isLoading: true,
+  newPinLength: null,
+  pinChanged: () => set({ newPinLength: null }),
 
   login: async (userId, pin, setupKey) => {
-    const { token, user, requirePinChange } = await auth.login(userId, pin, setupKey);
+    const { token, user, requirePinChange, newPinLength } = await auth.login(userId, pin, setupKey);
     localStorage.setItem('token', token);
-    set({ token, user });
+    set({ token, user, newPinLength: newPinLength ?? null });
     return !!requirePinChange;
   },
 
   logout: () => {
     localStorage.removeItem('token');
-    set({ token: null, user: null });
+    set({ token: null, user: null, newPinLength: null });
   },
 
   refresh: async () => {

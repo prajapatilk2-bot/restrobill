@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { FailoverBar } from '../components/FailoverBar';
+import { ApprovalPrompt, NewPinGate } from '../components/ApprovalPrompt';
 import { BrowserRouter, Routes, Route, NavLink, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'react-hot-toast';
@@ -9,6 +10,7 @@ import { useAuthStore } from '../lib/auth-store';
 import { wsClient } from '../lib/ws';
 import { Spinner } from '../components';
 import LoginPage from '../admin/pages/Login';
+import { RequirePerm } from '../components/RequirePerm';
 import TablesOverviewPage from './pages/TablesOverview';
 import BillingPage from './pages/Billing';
 import BillsHistoryPage from './pages/BillsHistory';
@@ -66,7 +68,7 @@ function App() {
       <Toaster position="top-right" />
       <Routes>
         <Route path="/pos/login" element={!token ? <LoginPage /> : <Navigate to="/pos/tables" replace />} />
-        <Route path="/pos/*"     element={token ? <Layout /> : <Navigate to="/pos/login" replace />} />
+        <Route path="/pos/*"     element={token ? <RequirePerm perm="pos.open" what="the POS screen"><Layout /></RequirePerm> : <Navigate to="/pos/login" replace />} />
         <Route path="*"          element={<Navigate to="/pos/tables" replace />} />
       </Routes>
     </BrowserRouter>
@@ -76,6 +78,8 @@ function App() {
 createRoot(document.getElementById('root')!).render(
   <>
     <FailoverBar />
+    <ApprovalPrompt />
+    <NewPinGate />
     <QueryClientProvider client={qc}><App /></QueryClientProvider>
   </>,
 );

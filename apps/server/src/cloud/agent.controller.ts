@@ -1,5 +1,6 @@
+import { Perm, PermGuard } from '../modules/access/perm.guard';
 import { BadRequestException, Body, Controller, Get, HttpCode, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
-import { JwtAuthGuard, Roles, RolesGuard } from '../modules/auth/guards';
+import { JwtAuthGuard } from '../modules/auth/guards';
 import { AgentQueueService, type AgentKind, type LeasedJob } from './agent-queue.service';
 import { DeviceGuard, type DeviceRequest } from './device.guard';
 import { SafeStoreService } from './safe-store';
@@ -60,7 +61,7 @@ export class AgentController {
   // ─── owner: the numbers behind the red banner ──────────────────────────────
 
   @Get('summary')
-  @UseGuards(JwtAuthGuard, RolesGuard) @Roles('admin', 'cashier')
+  @UseGuards(PermGuard) @Perm('print.queue')
   async summary(): Promise<unknown> {
     if (!this.store.enabled) throw new NotFoundException();
     const devices = (await this.store.listDevices()).filter((d) => !d.revoked);

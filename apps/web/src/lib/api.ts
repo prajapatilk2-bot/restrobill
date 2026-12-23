@@ -7,6 +7,7 @@ import type {
   User, RestaurantSettings, RestaurantTable, MenuCategory, MenuItem,
   Order, Bill, Payment, KotTicket, PrintJob, SystemStatus, AuthLoginResponse,
   WhatsAppQueueItem, PrinterSetup, PrintHealth, PrintJobDoc,
+  StaffMember, Salary, SalaryRequest, Grants, RoleInfo, ApprovalRules, AuditEntry, ApprovalRequest,
 } from '@restrobill/shared';
 
 const BASE = '/api';
@@ -15,13 +16,27 @@ function getToken(): string | null {
   return localStorage.getItem('token');
 }
 
+/**
+ * When the server says a manager must approve an action, the screen asks (PIN on this screen, or a request to a manager)
+ * and the same request is sent again with the approval. The window is drawn by <ApprovalPrompt/> on every screen.
+ */
+export interface ApprovalNeed { action: string; actionLabel: string; mode: 'pin' | 'approval'; message: string; method: string; path: string; body: unknown }
+type ApprovalHandler = (need: ApprovalNeed) => Promise<Record<string, string> | null>;
+let approvalHandler: ApprovalHandler | null = null;
+export function setApprovalHandler(h: ApprovalHandler | null): void { approvalHandler = h; }
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly code?: string) { super(message); }
+}
+
 async function request<T>(
   method: string,
   path: string,
   body?: unknown,
   signal?: AbortSignal,
+  extraHeaders: Record<string, string> = {},
 ): Promise<T> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...extraHeaders };
   const token = getToken();
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -39,8 +54,16 @@ async function request<T>(
   }
 
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error((err as { message?: string }).message ?? res.statusText);
+    const err = (await res.json().catch(() => ({ message: res.statusText }))) as { message?: string; code?: string; action?: string; actionLabel?: string; mode?: 'pin' | 'approval' };
+    if (res.status === 403 && err.code === 'approval_required' && approvalHandler) {
+      const granted = await approvalHandler({
+        action: err.action ?? '', actionLabel: err.actionLabel ?? '', mode: err.mode ?? 'pin', message: err.message ?? '',
+        method, path: `${BASE}${path}`, body: body ?? {},
+      });
+      if (granted) return request<T>(method, path, body, signal, granted);
+      throw new ApiError('Not approved. Nothing was changed.', 403, 'not_approved');
+    }
+    throw new ApiError(err.message ?? res.statusText, res.status, err.code);
   }
 
   if (res.status === 204) return undefined as T;
@@ -283,6 +306,8 @@ export interface SetupInfo {
   role?: 'cloud' | 'local';
   /** the cloud's very first login (default PIN) also needs the setup key from Render */
   setupKeyRequired?: boolean;
+  /** how many digits a PIN must have */
+  pinLength?: number;
 }
 export const setupApi = { info: () => get<SetupInfo>('/setup/info') };
 
@@ -345,6 +370,37 @@ export const failoverApi = {
   settings: () => get<{ localUrl: string | null; reportedUrl: string | null }>('/failover/settings'),
   setLocalUrl: (localUrl: string) => post<{ localUrl: string | null; reportedUrl: string | null }>('/failover/settings', { localUrl }),
   stats: () => get<{ last7: OutageStats; last30: OutageStats }>('/failover/stats'),
+};
+
+// ─── Staff, roles, approvals, audit ───────────────────────────────────────────
+
+export const staffApi = {
+  list: () => get<StaffMember[]>('/staff'),
+  create: (b: { name: string; phone?: string; roleId: string; isWaiter: boolean; pin: string; salary?: Salary | null; overrides?: Grants }) => post<StaffMember>('/staff', b),
+  update: (id: string, b: { name?: string; phone?: string; roleId?: string; isWaiter?: boolean; overrides?: Grants }) => patch<StaffMember>(`/staff/${id}`, b),
+  setActive: (id: string, active: boolean) => post<{ ok: true }>(`/staff/${id}/active`, { active }),
+  setPin: (id: string, newPin: string) => post<{ ok: true }>(`/staff/${id}/pin`, { newPin }),
+  requestSalary: (id: string, b: Salary & { reason: string }) => post<SalaryRequest>(`/staff/${id}/salary-requests`, b),
+  salaryRequests: () => get<SalaryRequest[]>('/staff/salary-requests'),
+  decideSalary: (id: string, approve: boolean, note?: string) => post<{ ok: true }>(`/staff/salary-requests/${id}/decide`, { approve, note }),
+};
+
+export const accessApi = {
+  roles: () => get<RoleInfo[]>('/access/roles'),
+  addRole: (b: { name: string; grants: Grants; isWaiterDefault?: boolean }) => post<RoleInfo>('/access/roles', b),
+  editRole: (id: string, b: { name?: string; grants?: Grants; isWaiterDefault?: boolean }) => patch<RoleInfo>(`/access/roles/${id}`, b),
+  removeRole: (id: string) => del<{ ok: true }>(`/access/roles/${id}`),
+  rules: () => get<{ rules: ApprovalRules; pinLength: number }>('/access/rules'),
+  setRules: (b: { rules?: ApprovalRules; pinLength?: number }) => put<{ rules: ApprovalRules; pinLength: number }>('/access/rules', b),
+  audit: (q: { from?: string; to?: string; action?: string } = {}) => get<AuditEntry[]>(`/access/audit?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString()}`),
+};
+
+export const approvalsApi = {
+  list: () => get<ApprovalRequest[]>('/approvals'),
+  one: (id: string) => get<ApprovalRequest>(`/approvals/${id}`),
+  approvers: (action: string) => get<{ id: string; name: string }[]>(`/approvals/approvers?action=${encodeURIComponent(action)}`),
+  ask: (b: { action: string; method: string; path: string; body: unknown; reason: string }) => post<ApprovalRequest>('/approvals', b),
+  decide: (id: string, approve: boolean, note?: string) => post<{ ok: true }>(`/approvals/${id}/decide`, { approve, note }),
 };
 
 // ─── Formatting helpers (paise → display) ─────────────────────────────────────

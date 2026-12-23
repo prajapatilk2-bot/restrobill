@@ -10,7 +10,7 @@ test.describe.configure({ mode: 'serial' });
 test.beforeAll(async ({ browser }) => { await baselineBeforeAll(browser); });
 
 test('admin sets the kitchen to "No printer — show on the Kitchen screen only"', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '4821');
+  await login(page, 'admin', 'Admin', '482115');
   await openPrinterSetup(page);
   // with one shared printer "screen only" is not offered (the bill still needs a printer)
   await expect(page.getByTestId('kitchen-connection').locator('option[value="screen"]')).toHaveCount(0);
@@ -25,11 +25,11 @@ test('admin sets the kitchen to "No printer — show on the Kitchen screen only"
 
 test('an order shows on the Kitchen screen (nothing prints); "Ready" clears it', async ({ browser }) => {
   await printer.reset(); await printerB.reset();
-  const kitchen = await newSession(browser, 'pos', 'Meena', '2222');          // log in once; the kitchen tablet uses the same login
+  const kitchen = await newSession(browser, 'pos', 'Meena', '222222');          // log in once; the kitchen tablet uses the same login
   await kitchen.page.goto('/kitchen');
   await expect(kitchen.page.getByRole('heading', { name: /Kitchen/ })).toBeVisible();
 
-  const w = await newSession(browser, 'waiter', 'Ravi', '1111');
+  const w = await newSession(browser, 'waiter', 'Ravi', '111111');
   await waiterOrder(w.page, 'T3', [{ name: 'Chicken 65', qty: 1 }, { name: 'Lassi', qty: 2 }]);
   await w.context.close();
 
@@ -54,16 +54,16 @@ test('an order shows on the Kitchen screen (nothing prints); "Ready" clears it',
 });
 
 test('a cancelled item shows as a red "do NOT make" card on the Kitchen screen', async ({ browser }) => {
-  const kitchen = await newSession(browser, 'pos', 'Meena', '2222');
+  const kitchen = await newSession(browser, 'pos', 'Meena', '222222');
   await kitchen.page.goto('/kitchen');
-  const w = await newSession(browser, 'waiter', 'Ravi', '1111');
+  const w = await newSession(browser, 'waiter', 'Ravi', '111111');
   await waiterOrder(w.page, 'T3', [{ name: 'Dal Makhani', qty: 1 }]);
   await w.context.close();
   const dal = kitchen.page.getByTestId('kitchen-card').filter({ hasText: 'T3' }).filter({ hasText: '1× Dal Makhani' });
   await expect(dal).toBeVisible({ timeout: 15_000 });
 
   // the cashier cancels it on the POS table screen
-  const pos = await newSession(browser, 'pos', 'Meena', '2222');
+  const pos = await newSession(browser, 'pos', 'Meena', '222222');
   await pos.page.goto('/pos/tables');
   await pos.page.locator('div.cursor-pointer').filter({ has: pos.page.getByText('T3', { exact: true }) }).click();
   await pos.page.getByRole('button', { name: 'Cancel item Dal Makhani' }).click();
@@ -79,6 +79,6 @@ test('a cancelled item shows as a red "do NOT make" card on the Kitchen screen',
 });
 
 test('back to one printer for both', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '4821');
+  await login(page, 'admin', 'Admin', '482115');
   await resetPrintersToBaseline(page);
 });

@@ -1,12 +1,12 @@
+import { Perm, PermGuard } from '../access/perm.guard';
 import { BadRequestException, Body, Controller, Get, Post, Put, UseGuards } from '@nestjs/common';
-import { RolesGuard, Roles } from '../auth/guards';
 import { SyncService, type SyncStatus } from './sync.service';
 import { CloudBackupService, type CloudBackupStatus } from './cloud-backup.service';
 
 /** Admin only: pairing, sync status and backup controls. */
 @Controller('api/sync')
-@UseGuards(RolesGuard)
-@Roles('admin')
+@UseGuards(PermGuard)
+@Perm('settings.cloud')
 export class SyncController {
   constructor(
     private readonly sync: SyncService,

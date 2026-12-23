@@ -85,15 +85,15 @@ describeDb('stage E: the first login on the cloud', () => {
     assert.equal(ok.body.requirePinChange, true);
 
     // after the owner has chosen a PIN the key is never asked again
-    assertOk(await cloud.api('PATCH', '/api/auth/me/pin', { newPin: '4821' }, ok.body.token), 'change the PIN');
+    assertOk(await cloud.api('PATCH', '/api/auth/me/pin', { newPin: '482115' }, ok.body.token), 'change the PIN');
     assert.equal((await cloud.api('GET', '/api/setup/info')).body.setupKeyRequired, false);
-    assertOk(await login(cloud, admin.id, '4821'), 'log in without the key');
+    assertOk(await login(cloud, admin.id, '482115'), 'log in without the key');
     assert.ok((await login(cloud, admin.id, '0000', SETUP_KEY)).status >= 400, 'the default PIN works again after it was changed');
 
     // staff made by the admin log in normally (their PIN was set by the admin, no key)
-    const token = (await login(cloud, admin.id, '4821')).body.token;
-    const w = assertOk(await cloud.api('POST', '/api/auth/users', { name: 'Ravi', role: 'waiter', pin: '1111' }, token), 'add a waiter');
-    assertOk(await login(cloud, w.id, '1111'), 'the new waiter logs in without a key');
+    const token = (await login(cloud, admin.id, '482115')).body.token;
+    const w = assertOk(await cloud.api('POST', '/api/auth/users', { name: 'Ravi', role: 'waiter', pin: '111111' }, token), 'add a waiter');
+    assertOk(await login(cloud, w.id, '111111'), 'the new waiter logs in without a key');
   });
 
   test('a cloud started WITHOUT a setup key refuses the default PIN and says what to do', async (t) => {
@@ -131,8 +131,8 @@ describeDb('stage E: starting the cloud safely', () => {
     t.after(() => cloud.stop());
     await cloud.start();
     const a = await cloud.adminToken('0000');
-    assertOk(await cloud.api('PATCH', '/api/auth/me/pin', { newPin: '4821' }, a.token), 'change the PIN');
-    assertOk(await cloud.api('POST', '/api/menu/categories', { name: 'Default id' }, (await cloud.adminToken('4821')).token), 'add a category');
+    assertOk(await cloud.api('PATCH', '/api/auth/me/pin', { newPin: '482115' }, a.token), 'change the PIN');
+    assertOk(await cloud.api('POST', '/api/menu/categories', { name: 'Default id' }, (await cloud.adminToken('482115')).token), 'add a category');
     const r = await psql("SELECT count(*)::int n FROM entities WHERE restaurant_id='00000000-0000-4000-8000-000000000001' AND data->>'name'='Default id'");
     assert.equal(r.rows[0].n, 1);
   });
@@ -145,7 +145,7 @@ describeDb('stage E: the PIN secret is lost', () => {
     t.after(() => a.stop());
     await a.start();
     const adm = await a.adminToken('0000');
-    assertOk(await a.api('PATCH', '/api/auth/me/pin', { newPin: '4821' }, adm.token), 'change the PIN');
+    assertOk(await a.api('PATCH', '/api/auth/me/pin', { newPin: '482115' }, adm.token), 'change the PIN');
     await a.stop();
 
     const wrong = new Cloud({ restaurantId: id, env: { PIN_PEPPER: 'a-completely-different-secret-1234567890' } });
@@ -165,18 +165,18 @@ describeDb('stage E: the PIN secret is lost', () => {
     t.after(() => a.stop());
     await a.start();
     const adm = await a.adminToken('0000');
-    assertOk(await a.api('PATCH', '/api/auth/me/pin', { newPin: '4821' }, adm.token), 'change the PIN');
-    const tok = (await a.adminToken('4821')).token;
+    assertOk(await a.api('PATCH', '/api/auth/me/pin', { newPin: '482115' }, adm.token), 'change the PIN');
+    const tok = (await a.adminToken('482115')).token;
     assertOk(await a.api('POST', '/api/menu/categories', { name: 'Kept After Reset' }, tok), 'add a category');
-    const waiter = assertOk(await a.api('POST', '/api/auth/users', { name: 'Ravi', role: 'waiter', pin: '1111' }, tok), 'add a waiter');
+    const waiter = assertOk(await a.api('POST', '/api/auth/users', { name: 'Ravi', role: 'waiter', pin: '111111' }, tok), 'add a waiter');
     await a.stop();
 
     const b = new Cloud({ restaurantId: id, env: { PIN_PEPPER: NEW, RESET_STAFF_PINS: 'yes' } });
     t.after(() => b.stop());
     await b.start();
     const login = (n, userId, pin, k) => n.api('POST', '/api/auth/login', k ? { userId, pin, setupKey: k } : { userId, pin });
-    assert.ok((await login(b, adm.adminId, '4821')).status >= 400, 'the old admin PIN still works after a reset');
-    assert.ok((await login(b, waiter.id, '1111')).status >= 400, 'the old waiter PIN still works after a reset');
+    assert.ok((await login(b, adm.adminId, '482115')).status >= 400, 'the old admin PIN still works after a reset');
+    assert.ok((await login(b, waiter.id, '111111')).status >= 400, 'the old waiter PIN still works after a reset');
     assert.ok((await login(b, adm.adminId, '0000')).status >= 400, '0000 works WITHOUT the setup key after a reset');
     const back = await login(b, adm.adminId, '0000', SETUP_KEY);
     assertOk(back, 'log in with 0000 + setup key');
@@ -184,16 +184,16 @@ describeDb('stage E: the PIN secret is lost', () => {
     // the restaurant's data is untouched
     assert.ok(assertOk(await b.api('GET', '/api/menu/categories', null, back.body.token), 'read the menu').some((c) => c.name === 'Kept After Reset'));
     // the owner sets a new admin PIN and a new PIN for the waiter
-    assertOk(await b.api('PATCH', '/api/auth/me/pin', { newPin: '5555' }, back.body.token), 'set a new admin PIN');
-    const t2 = (await login(b, adm.adminId, '5555')).body.token;
-    assertOk(await b.api('PATCH', `/api/auth/users/${waiter.id}/pin`, { newPin: '2222' }, t2), 'give the waiter a new PIN');
+    assertOk(await b.api('PATCH', '/api/auth/me/pin', { newPin: '555555' }, back.body.token), 'set a new admin PIN');
+    const t2 = (await login(b, adm.adminId, '555555')).body.token;
+    assertOk(await b.api('PATCH', `/api/auth/users/${waiter.id}/pin`, { newPin: '222222' }, t2), 'give the waiter a new PIN');
     await b.stop();
 
     // later restarts: the flag is still on, but the secret is the right one now, so nothing is reset again
     const c = new Cloud({ restaurantId: id, env: { PIN_PEPPER: NEW, RESET_STAFF_PINS: 'yes' } });
     t.after(() => c.stop());
     await c.start();
-    assertOk(await login(c, adm.adminId, '5555'), 'the new admin PIN did not survive a restart');
-    assertOk(await login(c, waiter.id, '2222'), 'the waiter new PIN did not survive a restart');
+    assertOk(await login(c, adm.adminId, '555555'), 'the new admin PIN did not survive a restart');
+    assertOk(await login(c, waiter.id, '222222'), 'the waiter new PIN did not survive a restart');
   });
 });

@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { FailoverBar } from '../components/FailoverBar';
+import { ApprovalPrompt, NewPinGate } from '../components/ApprovalPrompt';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'react-hot-toast';
@@ -9,6 +10,7 @@ import { useAuthStore } from '../lib/auth-store';
 import { wsClient } from '../lib/ws';
 import { Spinner } from '../components';
 import LoginPage from '../admin/pages/Login';
+import { RequirePerm } from '../components/RequirePerm';
 import WaiterTablesPage from './pages/WaiterTables';
 import WaiterOrderPage from './pages/WaiterOrder';
 
@@ -23,8 +25,8 @@ function App() {
       <Toaster position="top-center" />
       <Routes>
         <Route path="/waiter/login" element={!token ? <LoginPage /> : <Navigate to="/waiter" replace />} />
-        <Route path="/waiter" element={token ? <WaiterTablesPage /> : <Navigate to="/waiter/login" replace />} />
-        <Route path="/waiter/order/:tableId" element={token ? <WaiterOrderPage /> : <Navigate to="/waiter/login" replace />} />
+        <Route path="/waiter" element={token ? <RequirePerm perm="waiter.app" what="the waiter app"><WaiterTablesPage /></RequirePerm> : <Navigate to="/waiter/login" replace />} />
+        <Route path="/waiter/order/:tableId" element={token ? <RequirePerm perm="waiter.app" what="the waiter app"><WaiterOrderPage /></RequirePerm> : <Navigate to="/waiter/login" replace />} />
         <Route path="*" element={<Navigate to="/waiter" replace />} />
       </Routes>
     </BrowserRouter>
@@ -34,6 +36,8 @@ function App() {
 createRoot(document.getElementById('root')!).render(
   <>
     <FailoverBar />
+    <ApprovalPrompt />
+    <NewPinGate />
     <QueryClientProvider client={qc}><App /></QueryClientProvider>
   </>,
 );

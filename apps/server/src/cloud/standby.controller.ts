@@ -1,7 +1,8 @@
+import { Perm, PermGuard } from '../modules/access/perm.guard';
 import {
   BadRequestException, Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Post, Query, Req, UseGuards,
 } from '@nestjs/common';
-import { JwtAuthGuard, Roles, RolesGuard } from '../modules/auth/guards';
+import { JwtAuthGuard } from '../modules/auth/guards';
 import { SafeStoreService } from './safe-store';
 import { DeviceGuard, type DeviceRequest } from './device.guard';
 import { openPinHash } from './pin-vault';
@@ -34,21 +35,21 @@ export class StandbyController {
   // ─── owner ─────────────────────────────────────────────────────────────────
 
   @Post('pairing-codes')
-  @UseGuards(JwtAuthGuard, RolesGuard) @Roles('admin')
+  @UseGuards(PermGuard) @Perm('settings.cloud')
   async makeCode(): Promise<{ code: string; expiresAt: string }> {
     this.cloudOnly();
     return this.store.createPairingCode();
   }
 
   @Get('devices')
-  @UseGuards(JwtAuthGuard, RolesGuard) @Roles('admin')
+  @UseGuards(PermGuard) @Perm('settings.cloud')
   async devices(): Promise<unknown> {
     this.cloudOnly();
     return this.store.listDevices();
   }
 
   @Delete('devices/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard) @Roles('admin')
+  @UseGuards(PermGuard) @Perm('settings.cloud')
   async revoke(@Param('id') id: string): Promise<{ ok: boolean }> {
     this.cloudOnly();
     const ok = await this.store.revokeDevice(id);

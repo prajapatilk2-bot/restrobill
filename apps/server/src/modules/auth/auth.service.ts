@@ -17,6 +17,8 @@ export interface JwtPayload {
   sub: string; // userId
   role: UserRole;
   name: string;
+  /** set while one request runs, when a manager approved it (never inside the token) */
+  approvedBy?: string;
 }
 
 export interface UserRow {
@@ -86,6 +88,25 @@ export class AuthService {
     const requirePinChange = !row.pin_changed_at;
 
     return { token, user: this.mapUser(row), requirePinChange };
+  }
+
+  hashPin(pin: string): Promise<string> {
+    return bcrypt.hash(pin, AuthService.SALT_ROUNDS);
+  }
+
+  /**
+   * Checks another person's PIN (a manager approving on this screen). Same lockout as logging in: five wrong tries and the
+   * approver is locked for a few minutes, so a PIN can not be guessed from the approval window.
+   */
+  async verifyPin(userId: string, pin: string): Promise<void> {
+    const row = this.db.prepare<[string], UserRow>('SELECT * FROM users WHERE id = ? AND is_active = 1').get(userId) as UserRow | undefined;
+    if (!row) throw new UnauthorizedException('That person can not approve.');
+    this.checkRateLimit(userId);
+    if (!(await bcrypt.compare(String(pin), row.pin_hash))) {
+      this.recordFailedAttempt(userId);
+      throw new UnauthorizedException('Wrong PIN for the approver.');
+    }
+    this.db.prepare(`DELETE FROM pin_attempts WHERE user_id = ?`).run(userId);
   }
 
   async createUser(name: string, role: UserRole, pin: string): Promise<User> {

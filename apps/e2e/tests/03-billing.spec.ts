@@ -32,7 +32,7 @@ async function markFree(page: Page, name: string): Promise<void> {
 }
 
 async function waiterPlaces(browser: import('@playwright/test').Browser, table: string, items: { name: string; qty: number }[]) {
-  const w = await newSession(browser, 'waiter', 'Ravi', '1111');
+  const w = await newSession(browser, 'waiter', 'Ravi', '111111');
   await waiterOrder(w.page, table, items);
   await w.context.close();
 }
@@ -42,7 +42,7 @@ test.beforeAll(async () => { await printer.reset(); });
 // ───────────────────────────── Sitting 1 ─────────────────────────────
 
 test('cashier logs in; T1 shows TWO open orders', async ({ browser }) => {
-  const { page, context } = await newSession(browser, 'pos', 'Meena', '2222');
+  const { page, context } = await newSession(browser, 'pos', 'Meena', '222222');
   await expect(page).toHaveURL(/\/pos\/tables/);
   await expect(tableCard(page, 'T1')).toContainText('occupied');
   await openTable(page, 'T1');
@@ -51,7 +51,7 @@ test('cashier logs in; T1 shows TWO open orders', async ({ browser }) => {
 });
 
 test('item 8 – cancel an item: a CANCEL KOT prints; reprint a KOT: a REPRINT prints', async ({ browser, request }) => {
-  const { page, context } = await newSession(browser, 'pos', 'Meena', '2222');
+  const { page, context } = await newSession(browser, 'pos', 'Meena', '222222');
   await openTable(page, 'T1');
   await printer.reset();
 
@@ -86,7 +86,7 @@ test('item 8 – cancel an item: a CANCEL KOT prints; reprint a KOT: a REPRINT p
 });
 
 test('item 3 – a 10% discount is applied to the bill', async ({ browser }) => {
-  const { page, context } = await newSession(browser, 'pos', 'Meena', '2222');
+  const { page, context } = await newSession(browser, 'pos', 'Meena', '222222');
   await openTable(page, 'T1');
   await tab(page, 'billing').click();
   await page.getByLabel('Percent %').fill('10');
@@ -103,7 +103,7 @@ test('item 3 – a 10% discount is applied to the bill', async ({ browser }) => 
 });
 
 test('bill print: the printed bill shows the discount and the total', async ({ browser }) => {
-  const { page, context } = await newSession(browser, 'pos', 'Meena', '2222');
+  const { page, context } = await newSession(browser, 'pos', 'Meena', '222222');
   await openTable(page, 'T1');
   await tab(page, 'billing').click();
   await printer.reset();
@@ -125,7 +125,7 @@ test('bill print: the printed bill shows the discount and the total', async ({ b
 });
 
 test('cash part payment, then item 2 – UPI "Payment received" with a reference completes the bill', async ({ browser }) => {
-  const { page, context } = await newSession(browser, 'pos', 'Meena', '2222');
+  const { page, context } = await newSession(browser, 'pos', 'Meena', '222222');
   await openTable(page, 'T1');
   await tab(page, 'payment').click();
   const total = billTotal(26000, 2600); // 24600
@@ -155,7 +155,7 @@ test('cash part payment, then item 2 – UPI "Payment received" with a reference
 });
 
 test('item 1 – full payment closes BOTH orders; the table screen then shows no old orders; Mark Free works', async ({ browser }) => {
-  const { page, context } = await newSession(browser, 'pos', 'Meena', '2222');
+  const { page, context } = await newSession(browser, 'pos', 'Meena', '222222');
   await page.goto('/pos/tables');
   await expect(tableCard(page, 'T1')).toContainText('cleaning');
 
@@ -180,7 +180,7 @@ test('sitting 2 – new customer on T1: only the new order is shown; void and re
   await waiterPlaces(browser, 'T1', [{ name: 'Butter Chicken', qty: 1 }]);
   if (!CLOUD) await printer.waitFor('KOT #4 Butter Chicken', (t) => /KOT #4\b/.test(t) && t.includes('Butter Chicken'));
 
-  const { page, context } = await newSession(browser, 'pos', 'Meena', '2222');
+  const { page, context } = await newSession(browser, 'pos', 'Meena', '222222');
   await openTable(page, 'T1');
   await expect(page.getByTestId('order-card')).toHaveCount(1);
   await expect(page.getByText('Masala Dosa')).toHaveCount(0); // nothing from sitting 1
@@ -227,7 +227,7 @@ test('sitting 3 – cashier discount limit applies to a flat ₹ discount too; a
   await waiterPlaces(browser, 'T1', [{ name: 'Lassi', qty: 2 }]);
   if (!CLOUD) await printer.waitFor('KOT #5 Lassi', (t) => /KOT #5\b/.test(t) && t.includes('2x Lassi'));
 
-  const { page, context } = await newSession(browser, 'pos', 'Meena', '2222');
+  const { page, context } = await newSession(browser, 'pos', 'Meena', '222222');
   await openTable(page, 'T1');
   await expect(page.getByTestId('order-card')).toHaveCount(1);
   await tab(page, 'billing').click();
@@ -236,7 +236,10 @@ test('sitting 3 – cashier discount limit applies to a flat ₹ discount too; a
   // ₹40 off a ₹120 bill is 33% – more than the cashier limit (20%)
   await page.getByLabel('Fixed ₹').fill('40');
   await page.getByTestId('create-bill-submit').click();
-  await expect(page.getByText(/Cashier discount limit is 20%/)).toBeVisible();
+  // above the limit a manager must approve: the approval window opens; without approval nothing is made
+  await expect(page.getByTestId('approval-message')).toContainText('more than your limit (20% of the bill)');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByText('Not approved. Nothing was changed.')).toBeVisible();
   await expect(page.getByText(/INV-/)).toHaveCount(0);
 
   // ₹10 off is fine
@@ -262,7 +265,7 @@ test('sitting 3 – cashier discount limit applies to a flat ₹ discount too; a
 test('T2: an order is billed but NOT paid yet', async ({ browser }) => {
   await waiterPlaces(browser, 'T2', [{ name: 'Chicken 65', qty: 1 }]);
   if (!CLOUD) await printer.waitFor('KOT #6 Chicken 65', (t) => /KOT #6\b/.test(t) && t.includes('Chicken 65'));
-  const { page, context } = await newSession(browser, 'pos', 'Meena', '2222');
+  const { page, context } = await newSession(browser, 'pos', 'Meena', '222222');
   await openTable(page, 'T2');
   await tab(page, 'billing').click();
   await page.getByTestId('create-bill-submit').click();

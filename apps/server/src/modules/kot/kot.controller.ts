@@ -1,3 +1,4 @@
+import { Perm, PermGuard } from '../access/perm.guard';
 import { Controller, Get, Post, Param, UseGuards } from '@nestjs/common';
 import { KotService } from './kot.service';
 import { JwtAuthGuard } from '../auth/guards';
@@ -24,11 +25,13 @@ export class KotController {
   }
 
   @Post(':id/ready')
+  @UseGuards(PermGuard) @Perm('kitchen.app')
   ready(@Param('id') id: string) {
     return this.kot.markReady(id);
   }
 
   @Post(':id/reprint')
+  @UseGuards(PermGuard) @Perm('kot.reprint')
   reprint(@Param('id') id: string) {
     return this.kot.reprintKot(id);
   }

@@ -1,3 +1,4 @@
+import { pinProblem } from '@restrobill/shared';
 import React, { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
@@ -60,8 +61,8 @@ export default function WelcomePage() {
   const doneAlready = !info.needsSetup && step === 0;
 
   const savePin = async () => {
-    if (!/^\d{4,8}$/.test(pin)) return toast.error('The PIN must be 4 to 8 digits.');
-    if (pin === '0000') return toast.error('Please choose a PIN other than 0000.');
+    const problem = pinProblem(pin, info.pinLength ?? 6);
+    if (problem) return toast.error(problem);
     if (pin !== pin2) return toast.error('The two PINs are not the same.');
     setBusy(true);
     try {
@@ -122,12 +123,12 @@ export default function WelcomePage() {
         {!doneAlready && step === 0 && (
           <div className="space-y-4">
             <h2 className="text-lg font-semibold">Step 1 – Choose your own PIN</h2>
-            <p className="text-sm text-gray-600">The PIN <b>0000</b> that came with RestroBill is not safe. Choose a new PIN (4 to 8 digits) for the Admin. This step cannot be skipped.</p>
+            <p className="text-sm text-gray-600">The PIN <b>0000</b> that came with RestroBill is not safe. Choose a new PIN ({info.pinLength ?? 6} digits) for the Admin. This step cannot be skipped.</p>
             {info.setupKeyRequired && (
               <input className={box} type="password" autoComplete="off" placeholder="Setup key (from Render: Environment, SETUP_KEY)" aria-label="Setup key" data-testid="welcome-setup-key" value={setupKey} onChange={(e) => setSetupKey(e.target.value)} />
             )}
-            <input className={box} type="password" inputMode="numeric" maxLength={8} placeholder="New PIN" aria-label="New PIN" data-testid="new-pin" value={pin} onChange={(e) => setPin(e.target.value)} />
-            <input className={box} type="password" inputMode="numeric" maxLength={8} placeholder="Type the new PIN again" aria-label="New PIN again" data-testid="new-pin-2" value={pin2} onChange={(e) => setPin2(e.target.value)} />
+            <input className={box} type="password" inputMode="numeric" maxLength={info.pinLength ?? 6} placeholder="New PIN" aria-label="New PIN" data-testid="new-pin" value={pin} onChange={(e) => setPin(e.target.value)} />
+            <input className={box} type="password" inputMode="numeric" maxLength={info.pinLength ?? 6} placeholder="Type the new PIN again" aria-label="New PIN again" data-testid="new-pin-2" value={pin2} onChange={(e) => setPin2(e.target.value)} />
             <Button size="lg" loading={busy} data-testid="save-pin" onClick={savePin}>Save PIN and continue</Button>
           </div>
         )}

@@ -5,6 +5,7 @@ import { DatabaseService } from '../../database/database.service';
 import { SettingsService } from '../settings/settings.service';
 import { appVersion, isInstalled } from '../../version';
 import { isCloud } from '../../cloud/role';
+import { PermissionsService } from '../access/permissions.service';
 
 /** Public (no login): what the first-run wizard and the "share with staff" page need. Nothing secret. */
 @Controller('api/setup')
@@ -12,6 +13,7 @@ export class SetupController {
   constructor(
     private readonly db: DatabaseService,
     private readonly settings: SettingsService,
+    private readonly perms: PermissionsService,
   ) {}
 
   private lanAddresses(): string[] {
@@ -38,6 +40,7 @@ export class SetupController {
       needsSetup,
       // the login screen shows a "Setup key" box (cloud only, until the default PIN is replaced)
       setupKeyRequired: isCloud() && needsSetup,
+      pinLength: this.perms.security().pinLength,
       restaurantName: this.settings.get().restaurantName,
       port,
       addresses: ips,

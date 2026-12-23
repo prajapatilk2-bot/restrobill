@@ -153,7 +153,7 @@ describeIf('stage B: the cloud is primary', () => {
     const { token, adminId } = await cloud.adminToken('0000');
 
     // The owner changes the admin PIN away from the default, as the wizard forces.
-    const pinChange = await cloud.api('PATCH', '/api/auth/me/pin', { newPin: '4821' }, token);
+    const pinChange = await cloud.api('PATCH', '/api/auth/me/pin', { newPin: '482115' }, token);
     assert.equal(pinChange.status, 200, JSON.stringify(pinChange.body));
 
     const cat = await cloud.api('POST', '/api/menu/categories', { name: 'Breads' }, token);
@@ -196,9 +196,9 @@ describeIf('stage B: the cloud is primary', () => {
     t.after(() => first.stop());
     await first.start();
     const { token } = await first.adminToken('0000');
-    assertOk(await first.api('PATCH', '/api/auth/me/pin', { newPin: '4821' }, token), 'change the admin PIN');
+    assertOk(await first.api('PATCH', '/api/auth/me/pin', { newPin: '482115' }, token), 'change the admin PIN');
 
-    const tok = (await first.adminToken('4821')).token;
+    const tok = (await first.adminToken('482115')).token;
     const cat = assertOk(await first.api('POST', '/api/menu/categories', { name: 'Breads' }, tok), 'add a category');
     const item = assertOk(await first.api('POST', '/api/menu/items', {
       categoryId: cat.id, name: 'Butter Naan', basePrice: 60, isVeg: true, cgstRate: 2.5, sgstRate: 2.5,
@@ -235,10 +235,10 @@ describeIf('stage B: the cloud is primary', () => {
     // The admin already changed the default PIN, so the first-run wizard and the "change your PIN" screen must not come back.
     const info = await second.api('GET', '/api/setup/info');
     assert.equal(info.body.needsSetup, false, 'the first-run wizard came back after the restart');
-    const relogin = await second.api('POST', '/api/auth/login', { userId: admin.id, pin: '4821' });
+    const relogin = await second.api('POST', '/api/auth/login', { userId: admin.id, pin: '482115' });
     assert.equal(relogin.body.requirePinChange, false, 'the admin was asked to change the PIN again after the restart');
 
-    const tok2 = (await second.adminToken('4821')).token;
+    const tok2 = (await second.adminToken('482115')).token;
 
     const bills = await second.api('GET', '/api/bills', null, tok2);
     assert.ok(

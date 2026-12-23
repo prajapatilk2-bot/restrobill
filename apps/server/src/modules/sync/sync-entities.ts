@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { SyncEntityType } from '@restrobill/shared';
+import { CORE_ENTITIES } from './core-entities';
 
 type Doc = Record<string, unknown>;
 type Db = Database.Database;
@@ -18,11 +19,11 @@ function many(db: Db, sql: string, ...params: unknown[]): Doc[] {
  * NEVER include: users.pin_hash, device_config, pin_attempts, print_jobs
  * (raw printer bytes), whatsapp_queue, or anything under data/whatsapp-auth.
  */
-export const DOC_BUILDERS: Record<SyncEntityType, (db: Db, id: string) => Doc | null> = {
+const BASE_BUILDERS: Record<SyncEntityType, (db: Db, id: string) => Doc | null> = {
   settings: (db) => one(db, 'SELECT * FROM restaurant_settings WHERE id = 1') ?? null,
 
   user: (db, id) =>
-    one(db, 'SELECT id, name, role, is_active, created_at, updated_at, device_id FROM users WHERE id = ?', id) ?? null,
+    one(db, 'SELECT id, name, role, is_active, phone, role_id, is_waiter, overrides, created_at, updated_at, device_id FROM users WHERE id = ?', id) ?? null,
 
   table: (db, id) => one(db, 'SELECT * FROM restaurant_tables WHERE id = ?', id) ?? null,
 
@@ -69,6 +70,11 @@ export const DOC_BUILDERS: Record<SyncEntityType, (db: Db, id: string) => Doc | 
     if (!row) return null;
     return { ...row, audit: many(db, 'SELECT * FROM payment_audit WHERE payment_id = ? ORDER BY created_at, id', id) };
   },
+};
+
+export const DOC_BUILDERS: Record<string, (db: Db, id: string) => Doc | null> = {
+  ...BASE_BUILDERS,
+  ...Object.fromEntries(CORE_ENTITIES.map((e) => [e.type, (db: Db, id: string) => one(db, `SELECT * FROM ${e.table} WHERE id = ?`, id) ?? null])),
 };
 
 /** Table + id column used to enqueue everything that already exists when pairing. */

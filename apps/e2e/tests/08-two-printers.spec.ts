@@ -10,7 +10,7 @@ test.skip(CLOUD, 'the cloud has no printer: tickets go to the shop PC agent');
 test.describe.configure({ mode: 'serial' });
 
 test('admin: "Use the same printer for both" off → separate Kitchen and Bill printers, tested and saved', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '4821');
+  await login(page, 'admin', 'Admin', '482115');
   await openPrinterSetup(page);
   await expect(page.getByTestId('bill-card')).toHaveCount(0);
   await page.getByTestId('same-for-both').uncheck();
@@ -35,7 +35,7 @@ test('admin: "Use the same printer for both" off → separate Kitchen and Bill p
 
 test('a waiter order prints its KOT on the KITCHEN printer only', async ({ browser }) => {
   await printer.reset(); await printerB.reset();
-  const { page, context } = await newSession(browser, 'waiter', 'Ravi', '1111');
+  const { page, context } = await newSession(browser, 'waiter', 'Ravi', '111111');
   await waiterOrder(page, 'T4', [{ name: 'Butter Chicken', qty: 1 }, { name: 'Dal Makhani', qty: 2 }]);
   const kot = await printer.waitFor('KOT on the kitchen printer', (t) => t.includes('--- KOT ---') && t.includes('Butter Chicken'));
   expect(kot.text).toContain('2x Dal Makhani');
@@ -47,7 +47,7 @@ test('a waiter order prints its KOT on the KITCHEN printer only', async ({ brows
 
 test('the customer bill prints on the BILL printer only, in 58 mm width', async ({ browser }) => {
   await printer.reset(); await printerB.reset();
-  const { page, context } = await newSession(browser, 'pos', 'Meena', '2222');
+  const { page, context } = await newSession(browser, 'pos', 'Meena', '222222');
   await page.goto('/pos/tables');
   await page.locator('div.cursor-pointer').filter({ has: page.getByText('T4', { exact: true }) }).click();
   await page.getByTestId('tab-billing').click();
@@ -68,6 +68,6 @@ test('the customer bill prints on the BILL printer only, in 58 mm width', async 
 });
 
 test('back to one printer for both', async ({ page }) => {
-  await login(page, 'admin', 'Admin', '4821');
+  await login(page, 'admin', 'Admin', '482115');
   await resetPrintersToBaseline(page);
 });

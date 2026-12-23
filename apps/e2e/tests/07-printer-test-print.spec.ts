@@ -12,7 +12,7 @@ test.skip(CLOUD, 'the cloud has no printer: tickets go to the shop PC agent');
 test.describe.configure({ mode: 'serial' });
 
 test.beforeEach(async ({ page }) => {
-  await login(page, 'admin', 'Admin', '4821');
+  await login(page, 'admin', 'Admin', '482115');
   await openPrinterSetup(page);
   await printer.reset();
 });

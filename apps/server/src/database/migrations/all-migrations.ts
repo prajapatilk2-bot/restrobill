@@ -162,6 +162,39 @@ function buildAgentMigration(): string {
   return parts.join('\n');
 }
 
+
+/**
+ * Change capture for tables added after stage D. They are captured only where the full cloud rules apply (the cloud itself
+ * and a PC paired as its standby copy: sync_flags.core_capture = 1), never on a PC linked to the older owner-report cloud,
+ * which would not know these records.
+ */
+function coreTriggers(specs: { table: string; entity: string; id?: (r: string) => string }[]): string {
+  const parts: string[] = [];
+  for (const t of specs) {
+    for (const op of ['INSERT', 'UPDATE'] as const) {
+      parts.push(`
+    CREATE TRIGGER IF NOT EXISTS trg_core_${t.table}_${op.toLowerCase()}
+    AFTER ${op} ON ${t.table}
+    WHEN (SELECT core_capture FROM sync_flags WHERE id = 1) = 1
+    BEGIN
+      INSERT INTO sync_outbox (entity, entity_id, op, origin, changed_at)
+      VALUES ('${t.entity}', ${t.id ? t.id('NEW') : 'NEW.id'}, 'upsert',
+              (SELECT applying_cloud FROM sync_flags WHERE id = 1), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;`);
+    }
+  }
+  return parts.join('\n');
+}
+
+/** Rows that may only ever be added. Copying from the cloud and rebuilding are the only exceptions. */
+function appendOnly(table: string): string {
+  return (['UPDATE', 'DELETE'] as const).map((op) => `
+    CREATE TRIGGER IF NOT EXISTS trg_keep_${table}_${op.toLowerCase()}
+    BEFORE ${op} ON ${table}
+    WHEN (SELECT applying_cloud + maintenance FROM sync_flags WHERE id = 1) = 0
+    BEGIN SELECT RAISE(ABORT, 'the audit log can not be changed'); END;`).join('\n');
+}
+
 export const ALL_MIGRATIONS: Migration[] = [
   {
     name: '001_initial_schema',
@@ -541,6 +574,112 @@ export const ALL_MIGRATIONS: Migration[] = [
       -- 'L' on a standby PC that is paired with the cloud, so a ticket it makes is "KOT #L3" and can never be mistaken for the
       -- cloud's "KOT #3". Empty everywhere else: numbering carries on exactly as before.
       ALTER TABLE kots ADD COLUMN kot_series TEXT NOT NULL DEFAULT '';
+    `,
+  },
+  {
+    name: '008_permissions',
+    sql: `
+      ALTER TABLE sync_flags ADD COLUMN core_capture INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE sync_flags ADD COLUMN maintenance  INTEGER NOT NULL DEFAULT 0;
+      -- a PC that is already paired as the cloud's standby copy starts capturing the new records at once
+      UPDATE sync_flags SET core_capture = 1 WHERE EXISTS (SELECT 1 FROM device_config WHERE key = 'standby_token');
+
+      -- Role templates. grants = JSON { "bill.discount": { "allow": true, "maxPercentBps": 2000 } }
+      CREATE TABLE IF NOT EXISTS roles (
+        id         TEXT PRIMARY KEY,
+        name       TEXT NOT NULL,
+        base       TEXT NOT NULL CHECK (base IN ('admin','cashier','waiter')),
+        is_system  INTEGER NOT NULL DEFAULT 0,
+        is_waiter  INTEGER NOT NULL DEFAULT 0,
+        is_active  INTEGER NOT NULL DEFAULT 1,
+        grants     TEXT NOT NULL DEFAULT '{}',
+        updated_at TEXT NOT NULL,
+        device_id  TEXT NOT NULL DEFAULT ''
+      );
+
+      -- Staff: phone, role template, own exceptions, the "Is a waiter" switch. Existing people keep taking orders as before.
+      ALTER TABLE users ADD COLUMN phone     TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN role_id   TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN is_waiter INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE users ADD COLUMN overrides TEXT NOT NULL DEFAULT '{}';
+      UPDATE users SET role_id = CASE role WHEN 'admin' THEN 'role-owner' WHEN 'cashier' THEN 'role-cashier' ELSE 'role-waiter' END;
+
+      -- Salary lives apart from the staff record, so nothing that lists staff can leak it.
+      CREATE TABLE IF NOT EXISTS staff_salaries (
+        id         TEXT PRIMARY KEY,
+        amount     INTEGER NOT NULL CHECK (amount >= 0),
+        type       TEXT NOT NULL CHECK (type IN ('monthly','daily','hourly')),
+        updated_at TEXT NOT NULL,
+        device_id  TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE IF NOT EXISTS salary_requests (
+        id           TEXT PRIMARY KEY,
+        user_id      TEXT NOT NULL,
+        old_amount   INTEGER,
+        old_type     TEXT,
+        new_amount   INTEGER NOT NULL CHECK (new_amount >= 0),
+        new_type     TEXT NOT NULL CHECK (new_type IN ('monthly','daily','hourly')),
+        reason       TEXT NOT NULL DEFAULT '',
+        status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+        requested_by TEXT NOT NULL,
+        requested_at TEXT NOT NULL,
+        decided_by   TEXT,
+        decided_at   TEXT,
+        note         TEXT,
+        device_id    TEXT NOT NULL DEFAULT ''
+      );
+
+      -- "Please approve this": used when an action is set to need approval from another person.
+      CREATE TABLE IF NOT EXISTS approvals (
+        id           TEXT PRIMARY KEY,
+        action       TEXT NOT NULL,
+        request_hash TEXT NOT NULL,
+        summary      TEXT NOT NULL,
+        reason       TEXT NOT NULL DEFAULT '',
+        status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+        requested_by TEXT NOT NULL,
+        created_at   TEXT NOT NULL,
+        decided_by   TEXT,
+        decided_at   TEXT,
+        note         TEXT,
+        used_at      TEXT,
+        device_id    TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status, created_at);
+
+      -- Who changed what, when, before, after and why. Rows are only ever added.
+      CREATE TABLE IF NOT EXISTS audit_log (
+        id          TEXT PRIMARY KEY,
+        at          TEXT NOT NULL,
+        user_id     TEXT,
+        action      TEXT NOT NULL,
+        entity      TEXT NOT NULL,
+        entity_id   TEXT NOT NULL DEFAULT '',
+        summary     TEXT NOT NULL,
+        before_json TEXT,
+        after_json  TEXT,
+        reason      TEXT,
+        approved_by TEXT,
+        device_id   TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(at);
+      ${appendOnly('audit_log')}
+
+      -- Settings that are lists or rules (approval rules, PIN rule, later: payment modes, offers...). One JSON per key.
+      CREATE TABLE IF NOT EXISTS app_config (
+        id         TEXT PRIMARY KEY,
+        value      TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        device_id  TEXT NOT NULL DEFAULT ''
+      );
+      ${coreTriggers([
+        { table: 'roles', entity: 'role' },
+        { table: 'staff_salaries', entity: 'salary' },
+        { table: 'salary_requests', entity: 'salary_request' },
+        { table: 'approvals', entity: 'approval' },
+        { table: 'audit_log', entity: 'audit' },
+        { table: 'app_config', entity: 'app_config' },
+      ])}
     `,
   },
 ];

@@ -74,7 +74,13 @@ export interface RestaurantSettings {
 export interface User {
   id: UUID;
   name: string;
+  /** the old, coarse role; what a person may really do is in `permissions` */
   role: UserRole;
+  roleId?: string;
+  roleName?: string;
+  isWaiter?: boolean;
+  /** what this person may do right now (role + own exceptions + the waiter switch) */
+  permissions?: import('../permissions').Grants;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -337,6 +343,8 @@ export interface AuthLoginResponse {
   user: User;
   /** true while the person still uses the PIN they were given (the default 0000) */
   requirePinChange?: boolean;
+  /** set when the PIN is shorter than the restaurant's rule: the person must choose a new one of this length now */
+  newPinLength?: number;
 }
 
 export interface WsMessage<T = unknown> {

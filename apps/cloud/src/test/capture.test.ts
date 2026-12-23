@@ -28,7 +28,7 @@ test('every kind of change on the PC is captured and reaches the cloud (tables, 
   const ok = (r: { status: number; body: unknown }, what: string) => assert.ok(r.status < 300, `${what}: ${r.status} ${JSON.stringify(r.body)}`);
 
   const t = await pc.call('POST', '/api/tables', { name: 'T1', capacity: 4 }); ok(t, 'table');
-  const u = await pc.call('POST', '/api/auth/users', { name: 'Waiter Ravi', role: 'waiter', pin: '4321' }); ok(u, 'user');
+  const u = await pc.call('POST', '/api/auth/users', { name: 'Waiter Ravi', role: 'waiter', pin: '739251' }); ok(u, 'user');
   const st = await pc.call('PATCH', '/api/settings', { restaurantName: 'Capture Cafe Renamed', address: '12 Market Road' }); ok(st, 'settings');
   const menu = await seedMenu(pc, 2);
   const arch = await pc.call('DELETE', `/api/menu/items/${menu.itemIds[1]}`); ok(arch, 'archive item');

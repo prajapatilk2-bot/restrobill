@@ -1,13 +1,13 @@
+import { Perm, PermGuard } from '../access/perm.guard';
 import { Body, Controller, Get, Post, Put, UseGuards } from '@nestjs/common';
-import { RolesGuard, Roles } from '../auth/guards';
 import { BackupService } from './backup.service';
 import { UpdateService } from './update.service';
 import { appVersion, dataDir, isInstalled } from '../../version';
 
 /** Admin only: backups, restore and software updates. */
 @Controller('api/system')
-@UseGuards(RolesGuard)
-@Roles('admin')
+@UseGuards(PermGuard)
+@Perm('settings.system')
 export class SystemController {
   constructor(
     private readonly backups: BackupService,

@@ -152,7 +152,7 @@ export async function resetPrintersToBaseline(page: Page): Promise<void> {
 export async function baselineBeforeAll(browser: Browser): Promise<void> {
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
-  await login(page, 'admin', 'Admin', '4821');
+  await login(page, 'admin', 'Admin', '482115');
   await resetPrintersToBaseline(page);
   await printer.reset();
   await printerB.reset();
@@ -170,7 +170,7 @@ export const CLOUD = process.env.RESTROBILL_ROLE === 'cloud';
 export async function cloudKotJobs(request: import('@playwright/test').APIRequestContext): Promise<{ status: string; type: string }[]> {
   const users = (await (await request.get('/api/auth/users')).json()) as { id: string; role: string }[];
   const admin = users.find((u) => u.role === 'admin')!;
-  const login = (await (await request.post('/api/auth/login', { data: { userId: admin.id, pin: '4821' } })).json()) as { token: string };
+  const login = (await (await request.post('/api/auth/login', { data: { userId: admin.id, pin: '482115' } })).json()) as { token: string };
   const jobs = (await (await request.get('/api/print/jobs', { headers: { authorization: `Bearer ${login.token}` } })).json()) as { status: string; type: string }[];
   return jobs.filter((j) => j.type === 'kot');
 }
