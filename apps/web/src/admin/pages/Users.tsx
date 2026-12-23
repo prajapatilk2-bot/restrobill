@@ -109,7 +109,7 @@ function StaffForm({ roles, member, pinLength, showSalary, onClose, onDone }: {
 }) {
   const [f, setF] = useState({
     name: member?.name ?? '', phone: member?.phone ?? '', roleId: member?.roleId ?? roles.find((r) => r.id === 'role-waiter')?.id ?? roles[0]?.id ?? '',
-    isWaiter: member?.isWaiter ?? true, pin: '', salary: '', salaryType: 'monthly' as SalaryType,
+    isWaiter: member?.isWaiter ?? true, staffCode: member?.staffCode ?? '', pin: '', salary: '', salaryType: 'monthly' as SalaryType,
   });
   const [overrides, setOverrides] = useState<Grants>(member?.overrides ?? {});
   const [showExceptions, setShowExceptions] = useState(false);
@@ -121,9 +121,9 @@ function StaffForm({ roles, member, pinLength, showSalary, onClose, onDone }: {
 
   const save = useMutation({
     mutationFn: () => member
-      ? staffApi.update(member.id, { name: f.name, phone: f.phone, roleId: f.roleId, isWaiter: f.isWaiter, overrides })
+      ? staffApi.update(member.id, { name: f.name, phone: f.phone, roleId: f.roleId, isWaiter: f.isWaiter, staffCode: f.staffCode, overrides })
       : staffApi.create({
-        name: f.name, phone: f.phone, roleId: f.roleId, isWaiter: f.isWaiter, pin: f.pin, overrides,
+        name: f.name, phone: f.phone, roleId: f.roleId, isWaiter: f.isWaiter, staffCode: f.staffCode, pin: f.pin, overrides,
         salary: showSalary && f.salary ? { amount: toPaise(f.salary), type: f.salaryType } : null,
       }),
     onSuccess: () => { toast.success(member ? 'Saved' : 'Staff created'); onDone(); },
@@ -139,6 +139,14 @@ function StaffForm({ roles, member, pinLength, showSalary, onClose, onDone }: {
         </label>
         <label className="block text-sm font-medium text-gray-700">Phone
           <input className={box} aria-label="Staff phone" inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
+        </label>
+        <label className="block text-sm font-medium text-gray-700">Short code on the kitchen ticket (optional)
+          <input
+            className={box} aria-label="Staff code" maxLength={4} placeholder="R1" value={f.staffCode}
+            data-testid="staff-code"
+            onChange={(e) => setF({ ...f, staffCode: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) })}
+          />
+          <span className="text-xs text-gray-500">Up to 4 letters or numbers. The kitchen sees this instead of the full name.</span>
         </label>
         <label className="block text-sm font-medium text-gray-700">Role
           <select className={box} aria-label="Staff role" value={f.roleId} onChange={(e) => pickRole(e.target.value)}>

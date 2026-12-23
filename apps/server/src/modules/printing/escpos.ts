@@ -118,14 +118,22 @@ export function formatRupees(paise: number): string {
 
 import type { TicketLine } from './ticket';
 
-/** Normal (text) printing: the ticket lines as ESC/POS commands. */
-export function linesToEscPos(lines: TicketLine[], opts: { width: number; codePage: number }): Buffer {
+/**
+ * Normal (text) printing: the ticket lines as ESC/POS commands.
+ * `pictures` holds the dots of each picture line (logo, QR), worked out before printing; a picture with no dots (the
+ * printer could not be given one) is simply left out, and the rest of the ticket still prints.
+ */
+export function linesToEscPos(lines: TicketLine[], opts: { width: number; codePage: number; pictures?: Map<string, Buffer> }): Buffer {
   const b = new EscPosBuilder(opts.width);
   if (opts.codePage > 0) b.raw(Buffer.from([0x1b, 0x74, opts.codePage & 0xff])); // ESC t n
   for (const l of lines) {
     if (l.t === 'divider') b.divider();
     else if (l.t === 'blank') b.lf(l.n ?? 1);
     else if (l.t === 'cut') b.cut();
+    else if (l.t === 'image') {
+      const bytes = opts.pictures?.get(l.png);
+      if (bytes) { b.raw(bytes); b.lf(1); }
+    }
     else {
       if (l.big) b.raw(CMD.DOUBLE_HEIGHT);
       if (l.bold || l.big) b.raw(CMD.BOLD_ON);

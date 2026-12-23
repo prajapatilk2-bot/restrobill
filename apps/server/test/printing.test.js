@@ -77,3 +77,70 @@ test('printer setup: plain-language checks', () => {
   });
   assert.equal(two.ok, false); assert.match(two.reason, /both/);
 });
+
+// ─── Pictures on paper: the shop's logo and the UPI QR ────────────────────────
+
+const { decodePicture, bitmapToEscPos } = require('../dist/modules/printing/picture');
+
+/** A tiny PNG made here, so the test never depends on a file: 4 black dots on white. */
+function tinyPng() {
+  const zlib = require('node:zlib');
+  const crc = (buf) => {
+    let c = ~0;
+    for (const b of buf) { c ^= b; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); }
+    return ~c >>> 0;
+  };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const cr = Buffer.alloc(4); cr.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, cr]);
+  };
+  const w = 8, h = 8;
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; ihdr[9] = 6; // 8-bit RGBA
+  const rows = [];
+  for (let y = 0; y < h; y++) {
+    const row = Buffer.alloc(1 + w * 4);
+    for (let x = 0; x < w; x++) {
+      const dark = x < w / 2;
+      row[1 + x * 4] = dark ? 0 : 255;
+      row[2 + x * 4] = dark ? 0 : 255;
+      row[3 + x * 4] = dark ? 0 : 255;
+      row[4 + x * 4] = 255;
+    }
+    rows.push(row);
+  }
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0)),
+  ]);
+  return `data:image/png;base64,${png.toString('base64')}`;
+}
+
+test('a picture becomes printer dots, a whole number of bytes wide', async () => {
+  const bm = await decodePicture(tinyPng(), 200);
+  assert.equal(bm.width % 8, 0);
+  assert.equal(bm.width, 200);
+  assert.equal(bm.height, 200); // a square picture stays square
+  // the left half was black, the right half white
+  assert.ok(bm.pixels[10 * bm.width + 10] < 140);
+  assert.ok(bm.pixels[10 * bm.width + bm.width - 10] > 140);
+});
+
+test('the picture is sent with the raster command, in slabs', async () => {
+  const bm = await decodePicture(tinyPng(), 200);
+  const bytes = bitmapToEscPos(bm, 'center');
+  // GS v 0 appears once per slab of 200 rows
+  const gs = bytes.toString('latin1').split('\x1dv0').length - 1;
+  assert.equal(gs, 1);
+  assert.match(bytes.toString('latin1').slice(0, 3), /\x1ba\x01/); // centred
+});
+
+test('a broken picture is left out and the rest of the ticket still prints', async () => {
+  assert.equal(await decodePicture('not-a-picture', 200), null);
+  const lines = [{ t: 'image', png: 'data:image/png;base64,AAAA', dots: 200 }, { t: 'text', text: 'TOTAL: Rs.10.00' }];
+  const out = text(linesToEscPos(lines, { width: 48, codePage: 0, pictures: new Map() }));
+  assert.match(out, /TOTAL: Rs\.10\.00/);
+});

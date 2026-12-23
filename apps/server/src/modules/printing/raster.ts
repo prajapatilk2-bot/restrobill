@@ -6,6 +6,7 @@
  */
 import * as path from 'path';
 import type { TicketLine } from './ticket';
+import type { Bitmap } from './picture';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const PImage = require('pureimage') as typeof import('pureimage');
@@ -28,7 +29,7 @@ export interface RasterResult {
   heightDots: number;
 }
 
-export function linesToRaster(lines: TicketLine[], opts: { dots: number; chars: number }): RasterResult {
+export function linesToRaster(lines: TicketLine[], opts: { dots: number; chars: number; pictures?: Map<string, Bitmap> }): RasterResult {
   loadFonts();
   const { dots, chars } = opts;
   const px = Math.floor((dots / chars / ADVANCE) * 10) / 10;    // font size so that `chars` characters fill the paper
@@ -42,6 +43,21 @@ export function linesToRaster(lines: TicketLine[], opts: { dots: number; chars: 
     else if (l.t === 'cut') rows.push({ h: lineH * 3, draw: () => undefined });
     else if (l.t === 'divider') {
       rows.push({ h: lineH, draw: (ctx, y) => { ctx.fillStyle = '#000'; ctx.fillRect(0, y + lineH / 2, dots, 2); } });
+    } else if (l.t === 'image') {
+      const bm = opts.pictures?.get(l.png);
+      if (bm) {
+        const x0 = l.align === 'center' ? Math.max(0, Math.floor((dots - bm.width) / 2)) : 0;
+        rows.push({
+          h: bm.height + 4,
+          draw: (ctx, y) => {
+            for (let yy = 0; yy < bm.height; yy++) {
+              for (let xx = 0; xx < bm.width; xx++) {
+                if (bm.pixels[yy * bm.width + xx] < 140) { ctx.fillStyle = '#000'; ctx.fillRect(x0 + xx, y + yy, 1, 1); }
+              }
+            }
+          },
+        });
+      }
     } else {
       const size = l.big ? px * 1.6 : px;
       const h = Math.ceil(size * 1.3);

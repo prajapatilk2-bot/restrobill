@@ -9,8 +9,8 @@ import { AuthService, type JwtPayload } from '../auth/auth.service';
 import { AuditService } from './audit.service';
 import { PermissionsService } from './permissions.service';
 
-export interface StaffInput { name?: string; phone?: string; roleId?: string; isWaiter?: boolean; overrides?: Grants }
-interface Row { id: string; name: string; role: UserRole; phone: string; role_id: string; is_waiter: number; is_active: number; overrides: string; created_at: string }
+export interface StaffInput { name?: string; phone?: string; roleId?: string; isWaiter?: boolean; overrides?: Grants; staffCode?: string }
+interface Row { id: string; name: string; role: UserRole; phone: string; role_id: string; is_waiter: number; is_active: number; overrides: string; created_at: string; staff_code: string }
 interface ReqRow {
   id: string; user_id: string; old_amount: number | null; old_type: SalaryType | null; new_amount: number; new_type: SalaryType; reason: string;
   status: SalaryRequest['status']; requested_by: string; requested_at: string; decided_by: string | null; decided_at: string | null; note: string | null;
@@ -96,6 +96,7 @@ export class StaffService {
     return {
       id: r.id, name: r.name, role: r.role, phone: r.phone, roleId, roleName: this.perms.roleGrants(roleId)?.name ?? r.role,
       isWaiter: r.is_waiter === 1, isActive: r.is_active === 1, overrides: JSON.parse(r.overrides || '{}') as Grants, createdAt: r.created_at,
+      staffCode: r.staff_code ?? '',
       ...(showSalary ? { salary: this.salaryOf(r.id) } : {}),
     };
   }
@@ -111,6 +112,18 @@ export class StaffService {
     if (!role) throw new BadRequestException('Choose a role.');
     this.perms.assertNotAbove(actor.sub, effectiveGrants({ id: role.id, grants: role.grants }, overrides, false), who);
     return { base: role.base, isWaiterDefault: role.isWaiterDefault };
+  }
+
+  /**
+   * The short code printed on the kitchen ticket, for example "R1". Letters and numbers only, and no two people may
+   * have the same one, or the kitchen can not tell whose order it is.
+   */
+  private checkCode(code: string | undefined, selfId: string): string {
+    const c = String(code ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+    if (!c) return '';
+    const taken = this.db.raw.prepare('SELECT name FROM users WHERE staff_code=? AND id<>? AND is_active=1').get(c, selfId) as { name: string } | undefined;
+    if (taken) throw new BadRequestException(`${taken.name} already has the code ${c}. Choose another one.`);
+    return c;
   }
 
   private checkPin(pin: string): string {
@@ -136,10 +149,11 @@ export class StaffService {
       () => {
         this.db.raw
           .prepare(
-            `INSERT INTO users(id,name,role,pin_hash,phone,role_id,is_waiter,overrides,created_at,updated_at,device_id)
-             VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+            `INSERT INTO users(id,name,role,pin_hash,phone,role_id,is_waiter,overrides,staff_code,created_at,updated_at,device_id)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
           )
-          .run(id, name, role.base, hash, phone, input.roleId, isWaiter ? 1 : 0, JSON.stringify(overrides), now, now, this.db.deviceId);
+          .run(id, name, role.base, hash, phone, input.roleId, isWaiter ? 1 : 0, JSON.stringify(overrides),
+            this.checkCode(input.staffCode, id), now, now, this.db.deviceId);
         if (salary) this.writeSalary(id, salary);
       },
       () => ({ user: actor, action: 'staff.create', entity: 'user', entityId: id, summary: `Added ${name} (${this.perms.roleGrants(input.roleId!)?.name})`, after: { name, phone, roleId: input.roleId, isWaiter, overrides } }),
@@ -154,6 +168,7 @@ export class StaffService {
     const next = {
       name: (input.name ?? old.name).trim(), phone: input.phone === undefined ? old.phone : checkPhone(input.phone),
       roleId: input.roleId ?? old.roleId, isWaiter: input.isWaiter ?? old.isWaiter, overrides: input.overrides ? cleanGrants(input.overrides) : old.overrides,
+      staffCode: input.staffCode === undefined ? old.staffCode : this.checkCode(input.staffCode, id),
     };
     if (next.name.length < 2) throw new BadRequestException('Type the name (at least 2 letters).');
     const levelChanged = next.roleId !== old.roleId || JSON.stringify(next.overrides) !== JSON.stringify(old.overrides);
@@ -162,8 +177,8 @@ export class StaffService {
     if (old.roleId === OWNER_ROLE_ID && next.roleId !== OWNER_ROLE_ID) this.assertNotLastOwner(id);
     this.audit.with(
       () => this.db.raw
-        .prepare('UPDATE users SET name=?, phone=?, role=?, role_id=?, is_waiter=?, overrides=?, updated_at=? WHERE id=?')
-        .run(next.name, next.phone, role.base, next.roleId, next.isWaiter ? 1 : 0, JSON.stringify(next.overrides), new Date().toISOString(), id),
+        .prepare('UPDATE users SET name=?, phone=?, role=?, role_id=?, is_waiter=?, overrides=?, staff_code=?, updated_at=? WHERE id=?')
+        .run(next.name, next.phone, role.base, next.roleId, next.isWaiter ? 1 : 0, JSON.stringify(next.overrides), next.staffCode, new Date().toISOString(), id),
       () => ({
         user: actor, action: levelChanged ? 'staff.permissions' : 'staff.edit', entity: 'user', entityId: id, summary: `Changed ${next.name}`,
         before: { name: old.name, phone: old.phone, roleId: old.roleId, isWaiter: old.isWaiter, overrides: old.overrides }, after: next,

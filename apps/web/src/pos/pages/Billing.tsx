@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import {
   tables as tablesApi, orders as ordersApi, billing as billingApi, kots as kotsApi,
-  payments as paymentsApi, whatsapp as waApi, rupeesDisplay, billingConfigApi, offersApi, refundsApi,
+  payments as paymentsApi, whatsapp as waApi, rupeesDisplay, billingConfigApi, brandingApi, offersApi, refundsApi,
 } from '../../lib/api';
 import { Button, Badge, Spinner, Modal, Input } from '../../components';
 import { useCan } from '../../lib/permissions';
@@ -234,6 +234,10 @@ function OrdersPanel({ orders, billedItemIds }: { orders: Order[]; billedItemIds
 function OrderCard({ order: o, billedItemIds }: { order: Order; billedItemIds: Set<string> }) {
   const qc = useQueryClient();
   const [confirmingItem, setConfirmingItem] = useState<string | null>(null);
+  // the kitchen needs to know WHY an item is coming off, so the reason is asked before anything happens
+  const [reason, setReason] = useState('');
+  const { data: branding } = useQuery({ queryKey: ['branding'], queryFn: brandingApi.get });
+  const reasons = branding?.kotRules.reasons ?? [];
 
   const { data: kotList = [] } = useQuery<KotTicket[]>({
     queryKey: ['kots', o.id],
@@ -241,15 +245,16 @@ function OrderCard({ order: o, billedItemIds }: { order: Order; billedItemIds: S
   });
 
   const cancelItem = useMutation({
-    mutationFn: (itemId: string) => ordersApi.cancelItems(o.id, [itemId]),
+    mutationFn: (itemId: string) => ordersApi.cancelItems(o.id, [itemId], reason.trim()),
     onSuccess: () => {
       setConfirmingItem(null);
+      setReason('');
       toast.success('Item cancelled – CANCEL KOT sent to the kitchen printer');
       qc.invalidateQueries({ queryKey: ['orders'] });
       // the CANCEL KOT is created a moment after the cancel call returns
       setTimeout(() => qc.invalidateQueries({ queryKey: ['kots', o.id] }), 600);
     },
-    onError: (e: Error) => { setConfirmingItem(null); toast.error(e.message || 'Could not cancel the item'); },
+    onError: (e: Error) => { toast.error(e.message || 'Could not cancel the item'); },
   });
 
   const reprint = useMutation({
@@ -279,11 +284,28 @@ function OrderCard({ order: o, billedItemIds }: { order: Order; billedItemIds: S
               <span className="text-gray-500">{rupeesDisplay(item.unitPrice * item.quantity)}</span>
               {!cancelled && o.status === 'placed' && (
                 confirmingItem === item.id ? (
-                  <span className="flex gap-1">
-                    <Button size="sm" variant="danger" loading={cancelItem.isPending} onClick={() => cancelItem.mutate(item.id)}>
+                  <span className="flex flex-wrap gap-1 items-center justify-end">
+                    {reasons.length > 0 && (
+                      <select
+                        className="border rounded px-1 py-1 text-xs" value={reasons.includes(reason) ? reason : ''}
+                        data-testid="cancel-reason-pick" onChange={(e) => setReason(e.target.value)}
+                      >
+                        <option value="">Why?</option>
+                        {reasons.map((r) => <option key={r} value={r}>{r}</option>)}
+                      </select>
+                    )}
+                    <Input
+                      className="w-36 text-xs" placeholder="Reason" value={reason}
+                      data-testid="cancel-reason" onChange={(e) => setReason(e.target.value)}
+                    />
+                    <Button
+                      size="sm" variant="danger" loading={cancelItem.isPending}
+                      data-testid="cancel-item-confirm" disabled={!reason.trim()}
+                      onClick={() => cancelItem.mutate(item.id)}
+                    >
                       Yes, cancel
                     </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setConfirmingItem(null)}>No</Button>
+                    <Button size="sm" variant="ghost" onClick={() => { setConfirmingItem(null); setReason(''); }}>No</Button>
                   </span>
                 ) : (
                   <button
@@ -760,14 +782,57 @@ function PaymentPanel({ bill, config, onComplete }: { bill: Bill; config?: Billi
     },
   });
 
+  // which UPI id the QR asks money to, and how many payments in a row did not come
+  const [upiWhich, setUpiWhich] = useState<'primary' | 'backup'>('primary');
+  const [upiId, setUpiId] = useState('');
+  const [upiBusy, setUpiBusy] = useState(false);
+  const { data: upiState } = useQuery({
+    queryKey: ['upi-state'],
+    queryFn: brandingApi.upiState,
+    enabled: method === 'upi',
+  });
+
   const loadQr = async () => {
-    const data = await paymentsApi.getUpiQr(bill.id, pendingAmount);
-    setQrDataUrl(data.qrDataUrl);
+    try {
+      const data = await paymentsApi.getUpiQr(bill.id, pendingAmount);
+      setQrDataUrl(data.qrDataUrl);
+      setUpiWhich(data.which);
+      setUpiId(data.upiId);
+    } catch (e) {
+      setQrDataUrl('');
+      toast.error((e as Error).message || 'The UPI QR could not be made.');
+    }
   };
 
   useEffect(() => {
     if (method === 'upi' && pendingAmount > 0) void loadQr();
   }, [method, pendingAmount]);
+
+  /** The cashier presses "Use the backup UPI id" (or goes back to the first one). */
+  const switchUpi = async (which: 'primary' | 'backup') => {
+    setUpiBusy(true);
+    try {
+      await brandingApi.useUpi(which);
+      await qc.invalidateQueries({ queryKey: ['upi-state'] });
+      await loadQr();
+      toast.success(which === 'backup' ? 'Now asking for money on the backup UPI id' : 'Back on the first UPI id');
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally { setUpiBusy(false); }
+  };
+
+  /** The guest's app did not pay. Counted, so the backup can take over by itself. */
+  const upiDidNotCome = async () => {
+    setUpiBusy(true);
+    try {
+      const r = await brandingApi.upiFailed();
+      await qc.invalidateQueries({ queryKey: ['upi-state'] });
+      await loadQr();
+      toast(r.switched ? 'Moved to the backup UPI id. Show the new QR.' : 'Noted. Try again, or use the backup id.');
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally { setUpiBusy(false); }
+  };
 
   const handleCashPay = () => {
     const amt = Math.round(parseFloat(cashAmount) * 100);
@@ -852,8 +917,34 @@ function PaymentPanel({ bill, config, onComplete }: { bill: Bill; config?: Billi
             <>
               <p className="text-xs text-gray-500">Show this QR to the customer. Confirm after they pay.</p>
               <img src={qrDataUrl} alt="UPI QR" className="mx-auto w-48 h-48" />
+              <p className="text-xs text-center text-gray-600" data-testid="upi-active-id">
+                Money goes to <span className="font-medium">{upiId}</span>{upiWhich === 'backup' ? ' (backup id)' : ''}
+              </p>
+              <div className="flex flex-wrap gap-2 justify-center">
+                {upiState?.upi.backupId && upiWhich === 'primary' && (
+                  <Button size="sm" variant="secondary" data-testid="upi-use-backup" loading={upiBusy} onClick={() => void switchUpi('backup')}>
+                    Use backup UPI
+                  </Button>
+                )}
+                {upiWhich === 'backup' && (
+                  <Button size="sm" variant="ghost" data-testid="upi-use-primary" loading={upiBusy} onClick={() => void switchUpi('primary')}>
+                    Back to the first id
+                  </Button>
+                )}
+                <Button size="sm" variant="ghost" data-testid="upi-not-received" loading={upiBusy} onClick={() => void upiDidNotCome()}>
+                  Payment did not come
+                </Button>
+              </div>
+              {(upiState?.failures ?? 0) > 0 && (
+                <p className="text-xs text-amber-700 text-center" data-testid="upi-failures">
+                  {upiState?.failures} payment{(upiState?.failures ?? 0) > 1 ? 's' : ''} in a row did not come
+                  {(upiState?.upi.autoSwitchAfter ?? 0) > 0 ? ` (the backup id takes over after ${upiState?.upi.autoSwitchAfter})` : ''}.
+                </p>
+              )}
               <p className="text-xs text-amber-600 font-medium text-center">
-                ⚠️ QR does NOT auto-confirm. Cashier must confirm manually.
+                {upiState?.upi.gateway !== 'none' && upiState?.upi.gatewayAutoConfirm
+                  ? '⚠️ The gateway confirms payments. If it does not answer, confirm here by hand.'
+                  : '⚠️ A QR only asks for money. Nothing can tell RestroBill whether the app paid, so look at your bank app and confirm here.'}
               </p>
               <p className="text-sm text-center font-semibold">Amount to receive: {rupeesDisplay(pendingAmount)}</p>
               <Input

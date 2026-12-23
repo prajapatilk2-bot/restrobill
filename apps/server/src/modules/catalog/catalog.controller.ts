@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
-import type { BillingConfig, Offer } from '@restrobill/shared';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { BRANDING_CONFIG_KEYS, type BillingConfig, type BrandingConfig, type Offer } from '@restrobill/shared';
 import { CurrentUser } from '../auth/guards';
 import type { JwtPayload } from '../auth/auth.service';
 import { Perm, PermGuard } from '../access/perm.guard';
@@ -7,6 +7,7 @@ import { PermissionsService, type AuthorizedRequest } from '../access/permission
 import { BillingConfigService } from './billing-config.service';
 import { CashflowService, type DayEnd } from './cashflow.service';
 import { RefundsService, type RefundInput, type RefundRecord } from './refunds.service';
+import { BrandingService } from './branding.service';
 
 @Controller('api/billing-config')
 @UseGuards(PermGuard)
@@ -83,5 +84,46 @@ export class CashflowController {
   @Post(':day/close') @HttpCode(200) @Perm('cash.manage')
   close(@CurrentUser() u: JwtPayload, @Param('day') day: string, @Body() body: { counted: Record<string, number>; note?: string }): DayEnd {
     return this.cash.close(u, day, body.counted ?? {}, body.note);
+  }
+}
+
+/**
+ * How the shop looks on paper: the business details, the bill design, the kitchen ticket design, the rules for
+ * changing an order, and the UPI ids.
+ *
+ * Everybody who is logged in may READ these (the POS needs the UPI id and the layout to show a preview), but the
+ * gateway key is never sent out. Changing anything needs the "settings.general" permission and is written in the
+ * audit log.
+ */
+@Controller('api/branding')
+@UseGuards(PermGuard)
+export class BrandingController {
+  constructor(private readonly branding: BrandingService) {}
+
+  @Get() @Perm()
+  all(): BrandingConfig { return this.branding.publicConfig(); }
+
+  @Get('upi/state') @Perm()
+  upiState(): { upi: BrandingConfig['upi']; failures: number } {
+    return { upi: this.branding.publicConfig().upi, failures: this.branding.failures() };
+  }
+
+  @Put(':part') @Perm('settings.general')
+  save(@CurrentUser() u: JwtPayload, @Param('part') part: string, @Body() body: unknown): BrandingConfig {
+    if (!(part in BRANDING_CONFIG_KEYS)) throw new BadRequestException('There is no such setting.');
+    return this.branding.save(u, part as keyof BrandingConfig, body);
+  }
+
+  /** The cashier presses "Use the backup UPI id". Allowed to anybody who may take payments. */
+  @Post('upi/use/:which') @HttpCode(200) @Perm('payment.record')
+  useUpi(@CurrentUser() u: JwtPayload, @Param('which') which: string): BrandingConfig['upi'] {
+    return this.branding.useUpi(u, which === 'backup' ? 'backup' : 'primary');
+  }
+
+  /** The guest's UPI app did not pay. Counted, so the backup id can take over by itself. */
+  @Post('upi/failed') @HttpCode(200) @Perm('payment.record')
+  failed(@CurrentUser() u: JwtPayload): { failures: number; switched: boolean; upi: BrandingConfig['upi'] } {
+    const r = this.branding.noteFailure(u);
+    return { ...r, upi: this.branding.publicConfig().upi };
   }
 }

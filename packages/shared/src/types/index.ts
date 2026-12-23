@@ -152,6 +152,8 @@ export interface Order {
   customerMobile: string | null;
   idempotencyKey: string;
   notes: string | null;
+  /** how many people are eating (printed on the KOT and the bill if the owner wants it) */
+  covers: number;
   createdAt: string;
   updatedAt: string;
   deviceId: string;
@@ -174,6 +176,10 @@ export interface OrderItem {
   cgstRate: BasisPoints;
   sgstRate: BasisPoints;
   cancelledAt: string | null;
+  /** which course it belongs to: 1 = starters, 2 = main, 3 = sweet … (0 = not set) */
+  course: number;
+  /** send it first */
+  priority: boolean;
   addons: OrderItemAddon[];
 }
 
@@ -196,7 +202,16 @@ export interface KotTicket {
   /** 'L' on a paired standby PC, so its numbers can never look like the cloud's. Empty everywhere else. */
   kotSeries?: string;
   isCancel: boolean;
+  /** items added to an order the kitchen already has: the ticket says UPDATE */
+  isUpdate: boolean;
   isReprint: boolean;
+  /** which kind of order (dine-in, takeaway, delivery …) */
+  orderType: string;
+  /** the waiter's short code, so the kitchen knows whose order it is without reading a name */
+  waiterCode: string;
+  covers: number;
+  /** why the items were cancelled or changed */
+  reason: string | null;
   printedAt: string | null;
   /** set when the kitchen presses "Ready" on the Kitchen screen */
   readyAt: string | null;
@@ -212,6 +227,8 @@ export interface KotItem {
   variantName: string | null;
   quantity: number;
   instructions: string | null;
+  course: number;
+  priority: boolean;
   addons: { name: string; qty: number }[];
 }
 

@@ -560,6 +560,8 @@ Every new table joins the rules above through one list, `apps/server/src/modules
 | offer | yes | different on both sides → **Conflicts screen** |
 | offer used (`offer_usages`) | yes | added once (that is how a usage limit survives an outage) |
 | the day's cash (`cash_days`) | yes | different on both sides → **Conflicts screen** |
+| waiter's request to change an order (`kot_change_requests`) | yes | added once; the answer (pending → done/refused) is filled in once |
+| the shop's look and UPI ids (`branding.*` in `app_config`) | yes | different on both sides → **Conflicts screen** |
 
 These records are captured only on the cloud and on a PC paired with it (`sync_flags.core_capture`), never sent to
 the older owner-report cloud. Bill, KOT and refund numbers keep the C (cloud) and L (shop PC) series.
@@ -573,3 +575,11 @@ Checked by `apps/server/test/core-phase-2.test.js` (cloud + PC): the offer reach
 during an outage with the `L-CN-…` number, the credit note arrives on the cloud exactly once, the cloud bill is
 unchanged, and everything survives a cloud restart (the working copy is rebuilt from PostgreSQL).
 
+**Phase 3 (the shop's look, the kitchen ticket, UPI).** The business details, the bill design, the kitchen-ticket design,
+the rule for changing an order and the two UPI ids are ordinary settings, so they follow the settings rule above. The
+logo is stored inside the setting as a small picture (under about 300 KB), so it travels to the shop PC and back with
+nothing else to copy. A staff member's short code (`users.staff_code`) travels with the staff record. The count of UPI
+payments that did not come (`upi.failures`) is kept the same way. No gateway secret is ever stored: only the key id.
+
+Checked by `apps/server/test/core-phase-3.test.js` (cloud + PC): the look and the UPI ids reach the PC, a waiter's request
+made on the PC during an outage is handed back exactly once, can be answered on the cloud, and survives a cloud restart.

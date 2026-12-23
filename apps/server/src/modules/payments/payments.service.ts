@@ -13,6 +13,8 @@ import { SettingsService } from '../settings/settings.service';
 import { BillingService } from '../billing/billing.service';
 import { OrdersService } from '../orders/orders.service';
 import { BillingConfigService } from '../catalog/billing-config.service';
+import { BrandingService } from '../catalog/branding.service';
+import { activeUpi, upiPayUrl } from '@restrobill/shared';
 import type { Payment, PaymentMethod } from '@restrobill/shared';
 
 interface PaymentRow {
@@ -32,6 +34,7 @@ export class PaymentsService {
     private readonly billing: BillingService,
     private readonly orders: OrdersService,
     private readonly config: BillingConfigService,
+    private readonly branding: BrandingService,
   ) {}
 
   // ─── Create payment (pending until cashier confirms) ──────────────────────
@@ -118,22 +121,31 @@ export class PaymentsService {
 
   // ─── UPI QR (dynamic, exact amount) ──────────────────────────────────────
 
+  /**
+   * The QR the guest scans, for the exact amount. It uses the UPI id that is in use right now — the first one, or the
+   * backup if the cashier (or the auto-switch) moved to it.
+   *
+   * A QR is only a request for money. Without a payment gateway nothing tells RestroBill whether the guest's app
+   * worked, so the cashier still has to say "the money came".
+   */
   async generateUpiQr(
     billId: string,
     amountPaise: number,
-  ): Promise<{ qrDataUrl: string; upiUrl: string }> {
+  ): Promise<{ qrDataUrl: string; upiUrl: string; upiId: string; which: 'primary' | 'backup'; autoConfirm: boolean }> {
     const s = this.settings.get();
-    if (!s.upiId) throw new ConflictException('UPI ID not configured in settings');
+    const upi = this.branding.upi();
+    const active = activeUpi(upi);
+    // the old Settings field still works for a shop that never opened the new UPI screen
+    const id = active?.id || s.upiId;
+    const name = active?.name || s.upiName || s.restaurantName;
+    if (!id) throw new ConflictException('No UPI id yet. Add one in Admin → UPI.');
 
     const bill = this.billing.getBill(billId);
-    const amountRupees = amountPaise / 100;
-    const tr = `RB-${bill.billNumber}-${Date.now()}`;
-    const tn = encodeURIComponent(`${s.restaurantName} ${bill.billNumber}`);
-
-    // UPI URL per NPCI spec
-    const upiUrl =
-      `upi://pay?pa=${encodeURIComponent(s.upiId)}&pn=${encodeURIComponent(s.upiName || s.restaurantName)}` +
-      `&am=${amountRupees.toFixed(2)}&cu=INR&tn=${tn}&tr=${encodeURIComponent(tr)}`;
+    const upiUrl = upiPayUrl({
+      id, name, amountPaise,
+      note: `${s.restaurantName} ${bill.billNumber}`.slice(0, 50),
+      ref: `RB-${bill.billNumber}-${Date.now()}`,
+    });
 
     const qrDataUrl = await QRCode.toDataURL(upiUrl, {
       errorCorrectionLevel: 'M',
@@ -141,7 +153,12 @@ export class PaymentsService {
       margin: 2,
     });
 
-    return { qrDataUrl, upiUrl };
+    return {
+      qrDataUrl, upiUrl, upiId: id,
+      which: active?.which ?? 'primary',
+      // true only when a gateway is set up AND the owner asked it to confirm by itself
+      autoConfirm: upi.gateway !== 'none' && upi.gatewayAutoConfirm,
+    };
   }
 
   // ─── Waiter URL QR (for POS screen) ──────────────────────────────────────

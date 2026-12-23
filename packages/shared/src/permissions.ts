@@ -110,7 +110,9 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       'bill.discount': { allow: true, maxPercentBps: 2000 },
     },
   },
-  { id: 'role-waiter', name: 'Waiter', base: 'waiter', isWaiter: true, grants: only('waiter.app', 'order.take', 'order.modifyItem', 'kitchen.app') },
+  // A waiter may take an item off an order; whether they may do it once the KITCHEN has it is the owner's rule in
+  // Admin -> Kitchen ticket (the waiter, the billing counter, or only with a manager's PIN).
+  { id: 'role-waiter', name: 'Waiter', base: 'waiter', isWaiter: true, grants: only('waiter.app', 'order.take', 'order.modifyItem', 'order.cancelItem', 'kitchen.app') },
   { id: 'role-kitchen', name: 'Kitchen', base: 'waiter', isWaiter: false, grants: only('kitchen.app', 'kot.reprint') },
 ];
 
@@ -172,6 +174,8 @@ export interface RoleInfo { id: string; name: string; base: UserRole; isSystem: 
 export interface StaffMember {
   id: string; name: string; role: UserRole; phone: string; roleId: string; roleName: string; isWaiter: boolean; isActive: boolean;
   overrides: Grants; createdAt: string;
+  /** a short code printed on the KOT, for example "R1" for Ravi */
+  staffCode: string;
   /** only present for people who may see salaries */
   salary?: Salary | null;
 }

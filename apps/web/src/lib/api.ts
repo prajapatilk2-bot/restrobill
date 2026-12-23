@@ -8,7 +8,7 @@ import type {
   Order, Bill, Payment, KotTicket, PrintJob, SystemStatus, AuthLoginResponse,
   WhatsAppQueueItem, PrinterSetup, PrintHealth, PrintJobDoc,
   StaffMember, Salary, SalaryRequest, Grants, RoleInfo, ApprovalRules, AuditEntry, ApprovalRequest,
-  BillingConfig, Offer, BillMathResult,
+  BillingConfig, Offer, BillMathResult, BrandingConfig,
 } from '@restrobill/shared';
 
 const BASE = '/api';
@@ -134,22 +134,34 @@ export const menu = {
 export type PlaceOrderPayload = {
   idempotencyKey: string;
   tableId?: string;
-  orderType?: 'dine_in' | 'takeaway';
+  orderType?: string;
   customerName?: string;
   customerMobile?: string;
   notes?: string;
+  /** how many people are eating (printed on the kitchen ticket) */
+  covers?: number;
   items: {
     menuItemId: string;
     qty: number;
     variantId?: string;
     addons?: { addonId: string; qty: number }[];
     notes?: string;
+    course?: number;
+    priority?: boolean;
   }[];
 };
 
+export interface KotChangeRequest {
+  id: string; orderId: string; orderItemId: string | null; itemName: string; tableName: string | null;
+  kind: 'cancel' | 'note'; reason: string; note: string | null;
+  status: 'pending' | 'done' | 'refused';
+  requestedBy: string; requestedByName: string;
+  decidedBy: string | null; decidedAt: string | null; decisionNote: string | null; createdAt: string;
+}
+
 export const orders = {
-  list: (status?: string) =>
-    get<Order[]>(`/orders${status ? `?status=${status}` : ''}`),
+  list: (status?: string, mine?: boolean) =>
+    get<Order[]>(`/orders?${new URLSearchParams({ ...(status ? { status } : {}), ...(mine ? { mine: 'true' } : {}) }).toString()}`),
   get: (id: string) => get<Order>(`/orders/${id}`),
   listByTable: (tableId: string) =>
     get<Order[]>(`/orders?tableId=${encodeURIComponent(tableId)}`),
@@ -158,9 +170,16 @@ export const orders = {
   place: (payload: PlaceOrderPayload) => post<Order>('/orders', payload),
   addItems: (orderId: string, items: PlaceOrderPayload['items']) =>
     post<Order>(`/orders/${orderId}/items`, { items }),
-  cancelItems: (orderId: string, itemIds: string[]) =>
-    patch<Order>(`/orders/${orderId}/items/cancel`, { itemIds }),
+  cancelItems: (orderId: string, itemIds: string[], reason?: string) =>
+    patch<Order>(`/orders/${orderId}/items/cancel`, { itemIds, reason }),
   complete: (orderId: string) => patch<Order>(`/orders/${orderId}/complete`),
+  // a waiter asking for a change to an order the kitchen already has
+  changes: (status?: 'pending' | 'done' | 'refused', orderId?: string) =>
+    get<KotChangeRequest[]>(`/orders/changes/list?${new URLSearchParams({ ...(status ? { status } : {}), ...(orderId ? { orderId } : {}) }).toString()}`),
+  requestChange: (orderId: string, body: { orderItemId?: string; kind?: 'cancel' | 'note'; reason: string; note?: string }) =>
+    post<KotChangeRequest>(`/orders/${orderId}/change-request`, body),
+  decideChange: (requestId: string, decision: 'done' | 'refused', note?: string) =>
+    patch<KotChangeRequest>(`/orders/changes/${requestId}/${decision}`, { note }),
 };
 
 // ─── KOT ──────────────────────────────────────────────────────────────────────
@@ -226,7 +245,7 @@ export const payments = {
   confirm: (paymentId: string, upiRef?: string) =>
     post<Payment>(`/payments/${paymentId}/confirm`, { upiRef }),
   getUpiQr: (billId: string, amountPaise: number) =>
-    get<{ qrDataUrl: string; upiUrl: string }>(
+    get<{ qrDataUrl: string; upiUrl: string; upiId: string; which: 'primary' | 'backup'; autoConfirm: boolean }>(
       `/payments/upi-qr?billId=${encodeURIComponent(billId)}&amount=${amountPaise}`,
     ),
   waiterQr: (url: string) =>
@@ -399,6 +418,14 @@ export const billingConfigApi = {
   save: <K extends keyof BillingConfig>(part: K, value: BillingConfig[K]) => put<BillingConfig>(`/billing-config/${part}`, { value }),
 };
 
+export const brandingApi = {
+  get: () => get<BrandingConfig>('/branding'),
+  save: <K extends keyof BrandingConfig>(part: K, value: BrandingConfig[K]) => put<BrandingConfig>(`/branding/${part}`, value),
+  upiState: () => get<{ upi: BrandingConfig['upi']; failures: number }>('/branding/upi/state'),
+  useUpi: (which: 'primary' | 'backup') => post<BrandingConfig['upi']>(`/branding/upi/use/${which}`),
+  upiFailed: () => post<{ failures: number; switched: boolean; upi: BrandingConfig['upi'] }>('/branding/upi/failed'),
+};
+
 export const offersApi = {
   list: (all = false) => get<Offer[]>(`/offers${all ? '?all=true' : ''}`),
   add: (o: Partial<Offer>) => post<Offer>('/offers', o),
@@ -437,8 +464,8 @@ export const cashflowApi = {
 
 export const staffApi = {
   list: () => get<StaffMember[]>('/staff'),
-  create: (b: { name: string; phone?: string; roleId: string; isWaiter: boolean; pin: string; salary?: Salary | null; overrides?: Grants }) => post<StaffMember>('/staff', b),
-  update: (id: string, b: { name?: string; phone?: string; roleId?: string; isWaiter?: boolean; overrides?: Grants }) => patch<StaffMember>(`/staff/${id}`, b),
+  create: (b: { name: string; phone?: string; roleId: string; isWaiter: boolean; pin: string; salary?: Salary | null; overrides?: Grants; staffCode?: string }) => post<StaffMember>('/staff', b),
+  update: (id: string, b: { name?: string; phone?: string; roleId?: string; isWaiter?: boolean; overrides?: Grants; staffCode?: string }) => patch<StaffMember>(`/staff/${id}`, b),
   setActive: (id: string, active: boolean) => post<{ ok: true }>(`/staff/${id}/active`, { active }),
   setPin: (id: string, newPin: string) => post<{ ok: true }>(`/staff/${id}/pin`, { newPin }),
   requestSalary: (id: string, b: Salary & { reason: string }) => post<SalaryRequest>(`/staff/${id}/salary-requests`, b),

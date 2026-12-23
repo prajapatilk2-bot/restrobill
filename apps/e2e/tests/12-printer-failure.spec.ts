@@ -63,7 +63,7 @@ test('printer off again: "Print this KOT in the browser instead" shows the KOT p
   await popup.waitForLoadState();
   const doc = popup.getByTestId('print-document');
   await expect(doc).toContainText(/KOT #\d+/);
-  await expect(doc).toContainText('2× Dal Makhani');
+  await expect(doc).toContainText('2x Dal Makhani');
   await expect(doc).toContainText('T4');
   await expect(pos.page.getByTestId('print-banner')).toHaveCount(0, { timeout: 15_000 });   // moved to the browser: bar is gone
 

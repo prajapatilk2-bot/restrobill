@@ -13,6 +13,10 @@ type CartItem = {
   basePrice: number;
   quantity: number;
   notes?: string;
+  /** 1 starters, 2 main course, 3 sweet (0 = the kitchen decides) */
+  course?: number;
+  /** cook this one first */
+  priority?: boolean;
 };
 
 function useOnline() {
@@ -36,6 +40,7 @@ export default function WaiterOrderPage() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [customerName, setCustomerName] = useState('');
   const [customerMobile, setCustomerMobile] = useState('');
+  const [covers, setCovers] = useState('');
   const [view, setView] = useState<'menu' | 'cart'>('menu');
   const [sending, setSending] = useState(false);
 
@@ -92,7 +97,8 @@ export default function WaiterOrderPage() {
         orderType: 'dine_in',
         customerName: customerName || undefined,
         customerMobile: customerMobile || undefined,
-        items: cart.map((c) => ({ menuItemId: c.menuItemId, qty: c.quantity, notes: c.notes })),
+        covers: parseInt(covers, 10) || undefined,
+        items: cart.map((c) => ({ menuItemId: c.menuItemId, qty: c.quantity, notes: c.notes, course: c.course, priority: c.priority })),
       },
     };
     try {
@@ -161,6 +167,15 @@ export default function WaiterOrderPage() {
               className="flex-1"
               type="tel"
             />
+            <Input
+              placeholder="People"
+              value={covers}
+              data-testid="order-covers"
+              onChange={(e) => setCovers(e.target.value.replace(/[^0-9]/g, '').slice(0, 2))}
+              className="w-20"
+              type="tel"
+              aria-label="How many people are eating"
+            />
           </div>
 
           {search ? (
@@ -197,6 +212,25 @@ export default function WaiterOrderPage() {
                       prev.map((c) => c.menuItemId === item.menuItemId ? { ...c, notes: e.target.value } : c)
                     )}
                   />
+                  <div className="mt-1 flex items-center gap-2 text-xs">
+                    <select
+                      className="border rounded px-1 py-0.5" value={item.course ?? 0}
+                      data-testid={`course-${item.menuItemId}`} aria-label={`Course for ${item.name}`}
+                      onChange={(e) => setCart((prev) => prev.map((c) => c.menuItemId === item.menuItemId ? { ...c, course: parseInt(e.target.value, 10) } : c))}
+                    >
+                      <option value={0}>Any time</option>
+                      <option value={1}>Starters</option>
+                      <option value={2}>Main course</option>
+                      <option value={3}>Sweet</option>
+                    </select>
+                    <label className="flex items-center gap-1">
+                      <input
+                        type="checkbox" checked={!!item.priority} data-testid={`priority-${item.menuItemId}`}
+                        onChange={(e) => setCart((prev) => prev.map((c) => c.menuItemId === item.menuItemId ? { ...c, priority: e.target.checked } : c))}
+                      />
+                      <span>Urgent</span>
+                    </label>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <button onClick={() => removeFromCart(item.menuItemId)}

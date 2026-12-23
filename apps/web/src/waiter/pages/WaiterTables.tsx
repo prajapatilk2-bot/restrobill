@@ -37,7 +37,12 @@ export default function WaiterTablesPage() {
       </header>
 
       <div className="p-4">
-        <h1 className="text-lg font-semibold mb-4">Select Table</h1>
+        <div className="flex items-center justify-between mb-4">
+          <h1 className="text-lg font-semibold">Select Table</h1>
+          <button className="text-sm text-brand-600 underline" data-testid="my-orders-link" onClick={() => navigate('/waiter/orders')}>
+            My running orders
+          </button>
+        </div>
         <div className="grid grid-cols-3 gap-3">
           {tableList.map((t) => (
             <button

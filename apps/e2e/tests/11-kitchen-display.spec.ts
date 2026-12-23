@@ -67,7 +67,8 @@ test('a cancelled item shows as a red "do NOT make" card on the Kitchen screen',
   await pos.page.goto('/pos/tables');
   await pos.page.locator('div.cursor-pointer').filter({ has: pos.page.getByText('T3', { exact: true }) }).click();
   await pos.page.getByRole('button', { name: 'Cancel item Dal Makhani' }).click();
-  await pos.page.getByRole('button', { name: 'Yes, cancel' }).click();
+  await pos.page.getByTestId('cancel-reason').fill('Wrong item sent');
+  await pos.page.getByTestId('cancel-item-confirm').click();
   await pos.context.close();
 
   const cancelCard = kitchen.page.getByTestId('kitchen-card').filter({ hasText: 'Cancelled — do NOT make' }).filter({ hasText: 'Dal Makhani' });
