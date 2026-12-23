@@ -14,10 +14,28 @@ export type SyncEntityType =
   | 'order'
   | 'kot'
   | 'bill'
-  | 'payment';
+  | 'payment'
+  // Inventory
+  | 'inventory_item'
+  | 'unit_conversion'
+  | 'supplier'
+  | 'purchase'
+  | 'purchase_item'
+  | 'stock_batch'
+  | 'stock_movement'
+  | 'stock_count'
+  | 'stock_count_item'
+  | 'adjustment'
+  | 'wastage_record'
+  | 'recipe'
+  | 'recipe_ingredient'
+  | 'stock_reservation';
 
 export const SYNC_ENTITY_TYPES: readonly SyncEntityType[] = [
   'settings', 'user', 'table', 'menu_category', 'menu_item', 'order', 'kot', 'bill', 'payment',
+  'inventory_item', 'unit_conversion', 'supplier', 'purchase', 'purchase_item', 'stock_batch',
+  'stock_movement', 'stock_count', 'stock_count_item', 'adjustment', 'wastage_record', 'recipe',
+  'recipe_ingredient', 'stock_reservation',
 ];
 
 /** One changed entity. `doc` is the full current row(s); null for deletes. */

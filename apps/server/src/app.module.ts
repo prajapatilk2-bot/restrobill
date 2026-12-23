@@ -21,6 +21,7 @@ import { AccessModule } from './modules/access/access.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { StandbyModule } from './standby/standby.module';
 import { SystemModule } from './modules/system/system.module';
+import { InventoryModule } from './modules/inventory/inventory.module';
 
 @Module({
   imports: [
@@ -48,6 +49,7 @@ import { SystemModule } from './modules/system/system.module';
     SystemModule,
     CloudModule,
     StandbyModule,
+    InventoryModule,
   ],
 })
 export class AppModule {}

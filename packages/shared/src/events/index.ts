@@ -27,7 +27,14 @@ export type DomainEventName =
   | 'menu.item_updated'
   | 'whatsapp.send_requested'
   | 'whatsapp.sent'
-  | 'whatsapp.failed';
+  | 'whatsapp.failed'
+  // Inventory
+  | 'inventory.item.created'
+  | 'purchase.received'
+  | 'stock.low'
+  | 'stock.deducted'
+  | 'stock.wasted'
+  | 'stock.adjusted';
 
 // ─── Typed payloads ───────────────────────────────────────────────────────────
 

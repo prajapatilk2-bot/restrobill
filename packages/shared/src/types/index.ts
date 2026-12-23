@@ -418,3 +418,278 @@ export interface SystemStatus {
 export function kotLabel(k: { kotNumber: number; kotSeries?: string | null }): string {
   return `${k.kotSeries ?? ''}${k.kotNumber}`;
 }
+
+// ─── Inventory (Phase 1 – Part 2) ───────────────────────────────────────────
+
+export type InventoryUnit = 'kg' | 'g' | 'l' | 'ml' | 'piece' | 'pack';
+export type MovementType = 'purchase' | 'usage' | 'adjustment' | 'wastage' | 'return';
+export type NegativeStockPolicy = 'block' | 'warn' | 'allow';
+export type DeductionMode = 'recipe_wise' | 'item_wise';
+export type StockCountStatus = 'draft' | 'counted' | 'approved';
+export type PurchaseStatus = 'ordered' | 'received' | 'partial';
+export type StockDeductionTiming = 'at_kot' | 'at_bill';
+
+export interface InventoryItem {
+  id: UUID;
+  name: string;
+  sku: string | null;
+  category: string | null;
+  purchaseUnit: InventoryUnit;
+  storageUnit: InventoryUnit;
+  recipeUnit: InventoryUnit;
+  /** storage units per 1 purchase unit (e.g. 1000 g per 1 kg) */
+  purchaseToStorage: number;
+  /** recipe units per 1 storage unit (e.g. 1000 g per 1 kg) */
+  storageToRecipe: number;
+  /** reorder threshold, in storage units */
+  minStock: number;
+  lowStockAlert: boolean;
+  negativeStockPolicy: NegativeStockPolicy;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  deviceId: string;
+}
+
+export interface UnitConversion {
+  id: UUID;
+  fromUnit: InventoryUnit;
+  toUnit: InventoryUnit;
+  /** toUnit per 1 fromUnit */
+  factor: number;
+  deviceId: string;
+}
+
+export interface Supplier {
+  id: UUID;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  gstin: string | null;
+  address: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  deviceId: string;
+}
+
+export interface PurchaseItem {
+  id: UUID;
+  purchaseId: UUID;
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  /** quantity in purchase units */
+  quantity: number;
+  unit: InventoryUnit;
+  /** cost per purchase unit, paise */
+  unitCost: Paise;
+  batchNo: string | null;
+  mfgDate: string | null;
+  expiryDate: string | null;
+  deviceId: string;
+}
+
+export interface Purchase {
+  id: UUID;
+  supplierId: UUID | null;
+  purchaseDate: string;
+  invoiceNo: string | null;
+  /** total amount, paise */
+  totalAmount: Paise;
+  status: PurchaseStatus;
+  receivedBy: UUID | null;
+  receivedByName: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deviceId: string;
+  items: PurchaseItem[];
+}
+
+export interface StockBatch {
+  id: UUID;
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  /** quantity in storage units */
+  quantity: number;
+  unit: InventoryUnit;
+  /** cost per storage unit, paise */
+  costPerUnit: Paise;
+  batchNo: string | null;
+  mfgDate: string | null;
+  expiryDate: string | null;
+  receivedDate: string | null;
+  deviceId: string;
+}
+
+export interface StockMovement {
+  id: UUID;
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  type: MovementType;
+  /** quantity in storage units; negative = out */
+  quantity: number;
+  unit: InventoryUnit;
+  reason: string | null;
+  referenceType: string | null;
+  referenceId: string | null;
+  createdBy: UUID;
+  createdByName: string | null;
+  createdAt: string;
+  deviceId: string;
+}
+
+export interface StockCountItem {
+  id: UUID;
+  stockCountId: UUID;
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  /** expected quantity in storage units */
+  expectedQty: number;
+  /** counted quantity in storage units */
+  countedQty: number | null;
+  varianceQty: number | null;
+  deviceId: string;
+}
+
+export interface StockCount {
+  id: UUID;
+  countDate: string;
+  status: StockCountStatus;
+  createdBy: UUID;
+  createdByName: string | null;
+  approvedBy: UUID | null;
+  approvedByName: string | null;
+  approvedAt: string | null;
+  notes: string | null;
+  createdAt: string;
+  deviceId: string;
+  items: StockCountItem[];
+}
+
+export interface Adjustment {
+  id: UUID;
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  /** quantity in storage units; positive = added, negative = removed */
+  quantity: number;
+  unit: InventoryUnit;
+  reason: string | null;
+  type: 'add' | 'reduce';
+  createdBy: UUID;
+  createdByName: string | null;
+  createdAt: string;
+  deviceId: string;
+}
+
+export interface WastageRecord {
+  id: UUID;
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  /** quantity in storage units */
+  quantity: number;
+  unit: InventoryUnit;
+  reason: string | null;
+  /** cost per storage unit, paise */
+  costPerUnit: Paise;
+  /** total cost, paise */
+  totalCost: Paise;
+  createdBy: UUID;
+  createdByName: string | null;
+  createdAt: string;
+  deviceId: string;
+}
+
+export interface RecipeIngredient {
+  id: UUID;
+  recipeId: UUID;
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  /** quantity in recipe units */
+  quantity: number;
+  unit: InventoryUnit;
+  deviceId: string;
+}
+
+export interface Recipe {
+  id: UUID;
+  menuItemId: UUID;
+  menuItemName: string;
+  variantId: UUID | null;
+  variantName: string | null;
+  addonId: UUID | null;
+  addonName: string | null;
+  deductionMode: DeductionMode;
+  yieldQty: number;
+  yieldUnit: InventoryUnit;
+  /** wastage percent, 0-100 */
+  wastagePct: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  deviceId: string;
+  ingredients: RecipeIngredient[];
+}
+
+export interface InventoryDayReportRow {
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  unit: InventoryUnit;
+  openingStock: number;
+  purchases: number;
+  used: number;
+  wasted: number;
+  adjusted: number;
+  closingStock: number;
+  /** expected - counted, storage units */
+  expectedVsCounted: number | null;
+  variancePaise: Paise;
+}
+
+export interface LowStockItem {
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  currentStock: number;
+  unit: InventoryUnit;
+  minStock: number;
+}
+
+// ─── Inventory payloads for domain events ───────────────────────────────────
+
+export interface StockDeductedPayload {
+  inventoryItemId: UUID;
+  quantity: number;
+  unit: InventoryUnit;
+  referenceType: string;
+  referenceId: string;
+  orderId?: UUID;
+  billId?: UUID;
+}
+
+export interface StockLowPayload {
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  currentStock: number;
+  minStock: number;
+  unit: InventoryUnit;
+}
+
+export interface PurchaseReceivedPayload {
+  purchaseId: UUID;
+  supplierId: UUID | null;
+  totalAmount: Paise;
+}
+
+export interface StockAdjustedPayload {
+  inventoryItemId: UUID;
+  quantity: number;
+  unit: InventoryUnit;
+  reason: string | null;
+}
+
+export interface StockWastedPayload {
+  inventoryItemId: UUID;
+  quantity: number;
+  unit: InventoryUnit;
+  reason: string | null;
+}

@@ -35,6 +35,7 @@ import ConflictsPage from './pages/Conflicts';
 import FreeOrPaidPage from './pages/FreeOrPaid';
 import PrinterSetupPage from './pages/PrinterSetup';
 import PrinterHelpPage from './pages/PrinterHelp';
+import InventoryPage from './pages/Inventory';
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5000 } } });
 
@@ -67,6 +68,7 @@ function Layout() {
     { to: '/admin/plan',      label: '💡 Free or paid?', perm: 'settings.cloud' },
     { to: '/admin/system',    label: '🛠️ System',     perm: 'settings.system' },
     { to: '/admin/cloud',     label: '☁️ Cloud Sync', perm: 'settings.cloud' },
+    { to: '/admin/inventory', label: '📦 Inventory',  perm: 'inventory.view' },
   ].filter((l) => (l.perm === 'reports.any' ? REPORT_PERMS.some((k) => can(k)) : can(l.perm)));
   if (!can('admin.open')) {
     return (
@@ -123,6 +125,7 @@ function Layout() {
           <Route path="conflicts" element={<ConflictsPage />} />
           <Route path="plan"      element={<FreeOrPaidPage />} />
           <Route path="cloud"     element={<CloudSyncPage />} />
+          <Route path="inventory" element={<InventoryPage />} />
           <Route path="*"         element={<Navigate to={links[0]?.to ?? 'dashboard'} replace />} />
         </Routes>
       </main>
