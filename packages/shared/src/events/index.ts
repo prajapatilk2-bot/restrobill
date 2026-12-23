@@ -21,6 +21,7 @@ export type DomainEventName =
   | 'bill.created'
   | 'bill.finalized'
   | 'bill.voided'
+  | 'bill.refunded'
   | 'payment.created'
   | 'payment.confirmed'
   | 'table.status_changed'
@@ -75,6 +76,12 @@ export interface BillFinalizedPayload {
   orderId: UUID | null;
   tableId: UUID | null;
   grandTotal: number;
+}
+
+export interface BillRefundedPayload {
+  billId: UUID;
+  orderId: UUID | null;
+  amount: number;
 }
 
 export interface PaymentConfirmedPayload {

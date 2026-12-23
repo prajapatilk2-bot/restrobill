@@ -2,10 +2,12 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import * as crypto from 'crypto';
 import { DatabaseService } from '../../database/database.service';
 import { billSeries } from '../../cloud/series';
+import { EventsService } from '../events/events.service';
 import { AuditService } from '../access/audit.service';
 import { BillingService } from '../billing/billing.service';
 import { BillingConfigService } from './billing-config.service';
 import type { JwtPayload } from '../auth/auth.service';
+import type { BillRefundedPayload } from '@restrobill/shared';
 
 export interface RefundInput {
   /** whole bill, or just these items */
@@ -33,6 +35,7 @@ export class RefundsService {
     private readonly billing: BillingService,
     private readonly config: BillingConfigService,
     private readonly audit: AuditService,
+    private readonly events: EventsService,
   ) {}
 
   /** What this refund would give back, without writing anything (used by the permission limit). */
@@ -117,6 +120,8 @@ export class RefundsService {
       before: { refundedAmount: bill.refundedAmount, grandTotal: bill.grandTotal },
       after: { refundedAmount: bill.refundedAmount + amount }, reason,
     });
+    const orderId = bill.orderId ?? null;
+    this.events.emit('bill.refunded', { billId, orderId, amount } as BillRefundedPayload);
     return this.get(id);
   }
 

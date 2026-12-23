@@ -12,6 +12,7 @@ import type {
   StockAdjustedPayload, StockWastedPayload,
   DomainEvent, InventoryUnit, PurchaseStatus, StockCountStatus,
   KotCreatedPayload, BillFinalizedPayload, OrderItemCancelledPayload,
+  BillRefundedPayload,
 } from '@restrobill/shared';
 
 const UUID_RE = /^[0-9a-f-]{36}$/;
@@ -174,6 +175,7 @@ export class InventoryService implements OnModuleInit {
     this.events.on<BillFinalizedPayload>('bill.finalized', (e) => this.onBillFinalized(e));
     this.events.on<OrderItemCancelledPayload>('order.item_cancelled', (e) => this.onOrderItemCancelled(e));
     this.events.on<{ billId: string; reason?: string; voidedBy: string }>('bill.voided', (e) => this.onBillVoided(e.payload));
+    this.events.on<BillRefundedPayload>('bill.refunded', (e) => this.onBillRefunded(e));
   }
 
   // ─── Settings helpers ─────────────────────────────────────────────────────
@@ -268,6 +270,21 @@ export class InventoryService implements OnModuleInit {
     );
     // a void writes the stock off (it is not returned to sellable stock)
     this.restoreStock(consumptions, 'bill', billId, e.voidedBy, true);
+  }
+
+  private onBillRefunded(e: DomainEvent<BillRefundedPayload>): void {
+    const { billId } = e.payload;
+    if (this.alreadyRestored('bill', billId)) return;
+    const items = this.db.raw.prepare<any, any>(`
+      SELECT menu_item_id AS menuItemId, NULL AS variantId, quantity FROM bill_items WHERE bill_id = ? AND menu_item_id IS NOT NULL
+    `).all(billId);
+    const consumptions = this.planDeduction(
+      items.map((i: any) => ({ menuItemId: i.menuItemId, variantId: null, quantity: i.quantity })),
+      this.defaultDeductionMode(),
+    );
+    // a refund returns the items to stock (a return movement, not wastage)
+    const row = this.db.raw.prepare<[string], { created_by: string }>('SELECT created_by FROM bills WHERE id=?').get(billId);
+    this.restoreStock(consumptions, 'bill', billId, row!.created_by, false);
   }
 
   /** Public read of inventory-related settings. */
