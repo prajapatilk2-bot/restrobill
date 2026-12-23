@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { inventory, rupeesDisplay } from '../../lib/api';
+import { inventory, menu, rupeesDisplay } from '../../lib/api';
 import type { InventoryItem, LowStockItem, Recipe } from '@restrobill/shared';
 import { Button, Input, Badge } from '../../components';
 
@@ -172,6 +172,7 @@ function InventoryItems({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
 }
 
 function ModalWrap({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode }) {
+  if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50" onClick={onClose}>
       <div className="bg-white rounded-xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
@@ -356,14 +357,21 @@ function InventoryCounts({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
 function InventoryRecipes({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
   const { data: recipes = [], isLoading } = useQuery({ queryKey: ['inventory-recipes'], queryFn: () => inventory.listRecipes() });
   const { data: items = [] } = useQuery({ queryKey: ['inventory-items'], queryFn: () => inventory.listItems(true) });
+  const { data: menuItems = [], isLoading: menuLoading } = useQuery({ queryKey: ['menu-items'], queryFn: () => menu.listItems() });
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ menuItemId: '', deductionMode: 'recipe_wise' as const, ingredients: [{ inventoryItemId: '', quantity: '1', unit: 'piece' as const }] });
+  const [form, setForm] = useState({ menuItemId: '', deductionMode: 'recipe_wise' as const, ingredients: [{ inventoryItemId: '', quantity: 1, unit: 'piece' as const }] });
   const create = useMutation({
-    mutationFn: () => inventory.createRecipe(form as any),
+    mutationFn: () => inventory.createRecipe({
+      ...form,
+      ingredients: form.ingredients.map((ing: any) => ({
+        ...ing,
+        quantity: Number(ing.quantity),
+      })),
+    } as any),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['inventory-recipes'] }); setOpen(false); toast.success('Recipe created'); },
     onError: (e: Error) => toast.error(e.message),
   });
-  if (isLoading) return <div className="p-6 text-gray-500">Loading…</div>;
+  if (isLoading || menuLoading) return <div className="p-6 text-gray-500">Loading…</div>;
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
@@ -391,7 +399,7 @@ function InventoryRecipes({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
             <label className="text-xs font-medium text-gray-600 block mb-1">Menu item</label>
             <select className="w-full border rounded-lg px-3 py-2 text-sm" value={form.menuItemId} onChange={(e) => setForm({...form, menuItemId: e.target.value})}>
               <option value="">Select menu item</option>
-              {items.map((it: any) => <option key={it.id} value={it.id}>{it.name}</option>)}
+              {menuItems.map((it: any) => <option key={it.id} value={it.id}>{it.name}</option>)}
             </select>
           </div>
           <div className="border rounded-lg p-3 bg-gray-50">
@@ -402,13 +410,13 @@ function InventoryRecipes({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
                   <option value="">Select stock item</option>
                   {items.map((it: any) => <option key={it.id} value={it.id}>{it.name}</option>)}
                 </select>
-                <Input label="Qty" type="number" value={ing.quantity} onChange={(e) => { const i=[...form.ingredients]; i[idx]={...i[idx], quantity:e.target.value}; setForm({...form, ingredients:i}); }} />
+                <Input label="Qty" type="number" value={String(ing.quantity)} onChange={(e) => { const i=[...form.ingredients]; i[idx]={...i[idx], quantity: Number(e.target.value)}; setForm({...form, ingredients:i}); }} />
                 <select className="border rounded-lg px-3 py-2 text-sm" value={ing.unit} onChange={(e) => { const i=[...form.ingredients]; i[idx]={...i[idx], unit:e.target.value as any}; setForm({...form, ingredients:i}); }}>
                   <option>kg</option><option>g</option><option>l</option><option>ml</option><option>piece</option><option>pack</option>
                 </select>
               </div>
             ))}
-            <Button variant="secondary" size="sm" onClick={() => setForm({...form, ingredients:[...form.ingredients, { inventoryItemId: '', quantity: '1', unit: 'piece' }]})}>+ Add ingredient</Button>
+            <Button variant="secondary" size="sm" onClick={() => setForm({...form, ingredients:[...form.ingredients, { inventoryItemId: '', quantity: 1, unit: 'piece' as const }]})}>+ Add ingredient</Button>
           </div>
           <Button className="w-full" onClick={() => create.mutate()} loading={create.isPending}>Create recipe</Button>
         </div>
