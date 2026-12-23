@@ -7,9 +7,9 @@ import type {
   User, RestaurantSettings, RestaurantTable, MenuCategory, MenuItem,
   Order, Bill, Payment, KotTicket, PrintJob, SystemStatus, AuthLoginResponse,
   WhatsAppQueueItem, PrinterSetup, PrintHealth, PrintJobDoc,
-  InventoryItem, UnitConversion, Supplier, Purchase, StockBatch, StockMovement,
-  StockCount, StockCountItem, Adjustment, WastageRecord, Recipe, InventoryDayReportRow,
-  LowStockItem, DeductionMode, StockDeductionTiming, NegativeStockPolicy,
+  StaffMember, Salary, SalaryRequest, Grants, RoleInfo, ApprovalRules, AuditEntry, ApprovalRequest,
+  BillingConfig, Offer, BillMathResult, BrandingConfig,
+  Hold, OpsConfig, Expense, RecurringExpense, ReportResult, ReportFilters,
 } from '@restrobill/shared';
 
 const BASE = '/api';
@@ -18,13 +18,27 @@ function getToken(): string | null {
   return localStorage.getItem('token');
 }
 
+/**
+ * When the server says a manager must approve an action, the screen asks (PIN on this screen, or a request to a manager)
+ * and the same request is sent again with the approval. The window is drawn by <ApprovalPrompt/> on every screen.
+ */
+export interface ApprovalNeed { action: string; actionLabel: string; mode: 'pin' | 'approval'; message: string; method: string; path: string; body: unknown }
+type ApprovalHandler = (need: ApprovalNeed) => Promise<Record<string, string> | null>;
+let approvalHandler: ApprovalHandler | null = null;
+export function setApprovalHandler(h: ApprovalHandler | null): void { approvalHandler = h; }
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly code?: string) { super(message); }
+}
+
 async function request<T>(
   method: string,
   path: string,
   body?: unknown,
   signal?: AbortSignal,
+  extraHeaders: Record<string, string> = {},
 ): Promise<T> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...extraHeaders };
   const token = getToken();
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -35,14 +49,23 @@ async function request<T>(
     signal,
   });
 
-  if (res.status === 401) {
+  // 401 = the saved login expired → log in again. (A wrong PIN on the login screen is also a 401: just show the message.)
+  if (res.status === 401 && !path.startsWith('/auth/login')) {
     localStorage.removeItem('token');
     window.location.reload();
   }
 
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error((err as { message?: string }).message ?? res.statusText);
+    const err = (await res.json().catch(() => ({ message: res.statusText }))) as { message?: string; code?: string; action?: string; actionLabel?: string; mode?: 'pin' | 'approval' };
+    if (res.status === 403 && err.code === 'approval_required' && approvalHandler) {
+      const granted = await approvalHandler({
+        action: err.action ?? '', actionLabel: err.actionLabel ?? '', mode: err.mode ?? 'pin', message: err.message ?? '',
+        method, path: `${BASE}${path}`, body: body ?? {},
+      });
+      if (granted) return request<T>(method, path, body, signal, granted);
+      throw new ApiError('Not approved. Nothing was changed.', 403, 'not_approved');
+    }
+    throw new ApiError(err.message ?? res.statusText, res.status, err.code);
   }
 
   if (res.status === 204) return undefined as T;
@@ -60,12 +83,13 @@ const del  = <T>(path: string)                        => request<T>('DELETE', pa
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
 export const auth = {
-  login: (userId: string, pin: string) =>
-    post<AuthLoginResponse>('/auth/login', { userId, pin }),
+  login: (userId: string, pin: string, setupKey?: string) =>
+    post<AuthLoginResponse>('/auth/login', setupKey ? { userId, pin, setupKey } : { userId, pin }),
   me: () => get<User>('/auth/me'),
   listUsers: () => get<User[]>('/auth/users'),
   createUser: (name: string, role: User['role'], pin: string) =>
     post<User>('/auth/users', { name, role, pin }),
+  changeMyPin: (newPin: string) => patch<{ ok: boolean }>('/auth/me/pin', { newPin }),
   updatePin: (id: string, newPin: string) =>
     patch<void>(`/auth/users/${id}/pin`, { newPin }),
   deactivateUser: (id: string) => del(`/auth/users/${id}`),
@@ -82,11 +106,12 @@ export const settings = {
 
 export const tables = {
   list: () => get<RestaurantTable[]>('/tables'),
-  create: (name: string, capacity: number) => post<RestaurantTable>('/tables', { name, capacity }),
+  sections: () => get<string[]>('/tables/sections'),
+  create: (name: string, capacity: number, section?: string) => post<RestaurantTable>('/tables', { name, capacity, section }),
   bulkCreate: (ts: { name: string; capacity: number }[]) =>
     post<RestaurantTable[]>('/tables/bulk', { tables: ts }),
-  update: (id: string, name: string, capacity: number) =>
-    patch<RestaurantTable>(`/tables/${id}`, { name, capacity }),
+  update: (id: string, name: string, capacity: number, section?: string) =>
+    patch<RestaurantTable>(`/tables/${id}`, { name, capacity, section }),
   delete: (id: string) => del(`/tables/${id}`),
   releaseTable: (tableId: string) => patch(`/orders/table/${tableId}/release`),
 };
@@ -111,22 +136,34 @@ export const menu = {
 export type PlaceOrderPayload = {
   idempotencyKey: string;
   tableId?: string;
-  orderType?: 'dine_in' | 'takeaway';
+  orderType?: string;
   customerName?: string;
   customerMobile?: string;
   notes?: string;
+  /** how many people are eating (printed on the kitchen ticket) */
+  covers?: number;
   items: {
     menuItemId: string;
     qty: number;
     variantId?: string;
     addons?: { addonId: string; qty: number }[];
     notes?: string;
+    course?: number;
+    priority?: boolean;
   }[];
 };
 
+export interface KotChangeRequest {
+  id: string; orderId: string; orderItemId: string | null; itemName: string; tableName: string | null;
+  kind: 'cancel' | 'note'; reason: string; note: string | null;
+  status: 'pending' | 'done' | 'refused';
+  requestedBy: string; requestedByName: string;
+  decidedBy: string | null; decidedAt: string | null; decisionNote: string | null; createdAt: string;
+}
+
 export const orders = {
-  list: (status?: string) =>
-    get<Order[]>(`/orders${status ? `?status=${status}` : ''}`),
+  list: (status?: string, mine?: boolean) =>
+    get<Order[]>(`/orders?${new URLSearchParams({ ...(status ? { status } : {}), ...(mine ? { mine: 'true' } : {}) }).toString()}`),
   get: (id: string) => get<Order>(`/orders/${id}`),
   listByTable: (tableId: string) =>
     get<Order[]>(`/orders?tableId=${encodeURIComponent(tableId)}`),
@@ -135,9 +172,16 @@ export const orders = {
   place: (payload: PlaceOrderPayload) => post<Order>('/orders', payload),
   addItems: (orderId: string, items: PlaceOrderPayload['items']) =>
     post<Order>(`/orders/${orderId}/items`, { items }),
-  cancelItems: (orderId: string, itemIds: string[]) =>
-    patch<Order>(`/orders/${orderId}/items/cancel`, { itemIds }),
+  cancelItems: (orderId: string, itemIds: string[], reason?: string) =>
+    patch<Order>(`/orders/${orderId}/items/cancel`, { itemIds, reason }),
   complete: (orderId: string) => patch<Order>(`/orders/${orderId}/complete`),
+  // a waiter asking for a change to an order the kitchen already has
+  changes: (status?: 'pending' | 'done' | 'refused', orderId?: string) =>
+    get<KotChangeRequest[]>(`/orders/changes/list?${new URLSearchParams({ ...(status ? { status } : {}), ...(orderId ? { orderId } : {}) }).toString()}`),
+  requestChange: (orderId: string, body: { orderItemId?: string; kind?: 'cancel' | 'note'; reason: string; note?: string }) =>
+    post<KotChangeRequest>(`/orders/${orderId}/change-request`, body),
+  decideChange: (requestId: string, decision: 'done' | 'refused', note?: string) =>
+    patch<KotChangeRequest>(`/orders/changes/${requestId}/${decision}`, { note }),
 };
 
 // ─── KOT ──────────────────────────────────────────────────────────────────────
@@ -168,7 +212,26 @@ export const billing = {
     discountValue?: number;
     discountNote?: string;
     manualItems?: { itemName: string; quantity: number; unitPrice: number; cgstRate: number; sgstRate: number }[];
+    orderType?: string;
+    complimentary?: boolean;
+    complimentaryReason?: string;
+    complimentaryItemIds?: string[];
+    nonTax?: boolean;
+    interstate?: boolean;
+    offerIds?: string[];
+    couponCodes?: string[];
   }) => post<Bill>('/bills', data),
+  /** What the bill would come to, before it is made. */
+  quote: (data: Record<string, unknown>) => post<{
+    math: BillMathResult;
+    offers: { id: string; name: string; discount: number; needsApproval: boolean }[];
+    nonTax: boolean; complimentary: boolean;
+  }>('/bills/quote', data),
+  /** Split by item: each part becomes its own bill. */
+  split: (data: Record<string, unknown> & { parts: { orderItemId: string; portion: number }[][] }) => post<Bill[]>('/bills/split', data),
+  /** Share one bill between guests. */
+  paymentPlan: (id: string, body: { kind: 'equal' | 'percent' | 'amount'; values?: number[]; count?: number }) => post<Bill>(`/bills/${id}/payment-plan`, body),
+  clearPaymentPlan: (id: string) => del<Bill>(`/bills/${id}/payment-plan`),
   voidBill: (id: string, reason: string) => post<Bill>(`/bills/${id}/void`, { reason }),
   reissue: (id: string, reason: string) => post<Bill>(`/bills/${id}/reissue`, { reason }),
   print: (id: string, reprint?: boolean) =>
@@ -179,12 +242,12 @@ export const billing = {
 
 export const payments = {
   listByBill: (billId: string) => get<Payment[]>(`/payments/bill/${billId}`),
-  create: (billId: string, data: { amount: number; method: string }) =>
+  create: (billId: string, data: { amount: number; method: string; upiRef?: string }) =>
     post<Payment>(`/payments/bill/${billId}`, data),
   confirm: (paymentId: string, upiRef?: string) =>
     post<Payment>(`/payments/${paymentId}/confirm`, { upiRef }),
   getUpiQr: (billId: string, amountPaise: number) =>
-    get<{ qrDataUrl: string; upiUrl: string }>(
+    get<{ qrDataUrl: string; upiUrl: string; upiId: string; which: 'primary' | 'backup'; autoConfirm: boolean }>(
       `/payments/upi-qr?billId=${encodeURIComponent(billId)}&amount=${amountPaise}`,
     ),
   waiterQr: (url: string) =>
@@ -275,77 +338,161 @@ export const cloudSync = {
   backupNow: () => post<CloudBackupStatus>('/sync/backup/now', {}),
 };
 
-// ─── Inventory ──────────────────────────────────────────────────────────────
+// ─── First-run wizard, backups and updates ────────────────────────────────────
 
-export const inventory = {
-  // settings
-  settings: () => get<{ inventoryEnabled: boolean; lowStockAlertsEnabled: boolean; stockDeductionTiming: StockDeductionTiming; negativeStockPolicy: NegativeStockPolicy; defaultDeductionMode: DeductionMode }>('/inventory/settings'),
-  updateSettings: (data: Partial<{ inventoryEnabled: boolean; lowStockAlertsEnabled: boolean; stockDeductionTiming: StockDeductionTiming; negativeStockPolicy: NegativeStockPolicy; defaultDeductionMode: DeductionMode }>) => patch<void>('/inventory/settings', data),
+export interface SetupInfo {
+  version: string; installed: boolean; needsSetup: boolean; restaurantName: string; port: number;
+  addresses: string[]; urls: { admin: string; pos: string; waiter: string; kitchen: string }; waiterQr: string;
+  /** 'cloud' when this server is the cloud, 'local' for the billing PC */
+  role?: 'cloud' | 'local';
+  /** the cloud's very first login (default PIN) also needs the setup key from Render */
+  setupKeyRequired?: boolean;
+  /** how many digits a PIN must have */
+  pinLength?: number;
+}
+export const setupApi = { info: () => get<SetupInfo>('/setup/info') };
 
-  // items
-  listItems: (active = true) => get<InventoryItem[]>(`/inventory/items?active=${active}`),
-  getItem: (id: string) => get<InventoryItem>(`/inventory/items/${id}`),
-  createItem: (data: Partial<InventoryItem>) => post<InventoryItem>('/inventory/items', data),
-  updateItem: (id: string, data: Partial<InventoryItem>) => patch<InventoryItem>(`/inventory/items/${id}`, data),
+export interface BackupInfo { name: string; bytes: number; createdAt: string; kind: 'auto' | 'manual' | 'safety' }
+export interface UpdateStatus {
+  currentVersion: string; installed: boolean; manifestUrl: string | null; lastCheckAt: string | null; lastCheckError: string | null;
+  available: { version: string; notes: string; publishedAt: string } | null; state: string;
+  lastResult: { ok: boolean; rolledBack: boolean; from: string; to: string; reason?: string; finishedAt: string } | null;
+}
+export const system = {
+  info: () => get<{ version: string; installed: boolean; dataDir: string; uptimeSeconds: number }>('/system/info'),
+  backups: () => get<BackupInfo[]>('/system/backups'),
+  backupNow: () => post<BackupInfo>('/system/backups', {}),
+  restore: (name: string) => post<{ restarting: boolean; safetyBackup: string }>('/system/backups/restore', { name }),
+  update: () => get<UpdateStatus>('/system/update'),
+  checkUpdate: () => post<UpdateStatus>('/system/update/check', {}),
+  applyUpdate: () => post<{ started: boolean }>('/system/update/apply', {}),
+  setUpdateUrl: (manifestUrl: string) => put<UpdateStatus>('/system/update/settings', { manifestUrl }),
+};
 
-  // conversions
-  listConversions: () => get<UnitConversion[]>('/inventory/conversions'),
-  upsertConversion: (fromUnit: string, toUnit: string, factor: number) => post<UnitConversion>('/inventory/conversions', { fromUnit, toUnit, factor }),
+// ─── Standby copy and print agent ─────────────────────────────────────────────
 
-  // suppliers
-  listSuppliers: (active = true) => get<Supplier[]>(`/inventory/suppliers?active=${active}`),
-  getSupplier: (id: string) => get<Supplier>(`/inventory/suppliers/${id}`),
-  createSupplier: (data: Partial<Supplier>) => post<Supplier>('/inventory/suppliers', data),
-  updateSupplier: (id: string, data: Partial<Supplier>) => patch<Supplier>(`/inventory/suppliers/${id}`, data),
+export interface StandbyStatus {
+  role: 'local' | 'cloud'; paired: boolean; cloudUrl: string | null; label: string | null; pairedAt: string | null; paused: boolean;
+  lastOkAt: string | null; lastError: string | null; behind: number | null; catchingUp: boolean; pinsLoaded: boolean;
+}
+export interface AgentStatus { enabled: boolean; lastPollAt: string | null; lastError: string | null; handled: number; waitingToReport: number }
+export interface PcStandby { standby: StandbyStatus; agent: AgentStatus }
+export interface StandbyDevice { id: string; label: string; createdAt: string; lastSeenAt: string | null; lastAfter: number; revoked: boolean }
+export interface AgentSummary {
+  printWaiting: number; printCheck: number; whatsappWaiting: number; whatsappCheck: number; oldestWaitingSec: number | null;
+  devices: number; agentLastSeenAt: string | null;
+}
+export const standby = {
+  // on the shop PC
+  pc: () => get<PcStandby>('/standby-pc'),
+  pair: (b: { cloudUrl: string; code: string; secret: string; label?: string; confirmReplace?: boolean }) => post<PcStandby>('/standby-pc/pair', b),
+  unpair: () => post<PcStandby>('/standby-pc/unpair', {}),
+  pause: (paused: boolean) => post<PcStandby>('/standby-pc/pause', { paused }),
+  agent: (enabled: boolean) => post<PcStandby>('/standby-pc/agent', { enabled }),
+  syncNow: () => post<{ applied: number; standby: StandbyStatus }>('/standby-pc/sync-now', {}),
+  // on the cloud
+  makeCode: () => post<{ code: string; expiresAt: string }>('/standby/pairing-codes', {}),
+  devices: () => get<StandbyDevice[]>('/standby/devices'),
+  removeDevice: (id: string) => del<{ ok: boolean }>(`/standby/devices/${id}`),
+  agentSummary: () => get<AgentSummary>('/agent/summary'),
+};
 
-  // purchases
-  listPurchases: () => get<Purchase[]>('/inventory/purchases'),
-  getPurchase: (id: string) => get<Purchase>(`/inventory/purchases/${id}`),
-  createPurchase: (data: any) => post<Purchase>('/inventory/purchases', data),
-  receivePurchase: (id: string) => post<Purchase>(`/inventory/purchases/${id}/receive`),
+// ─── Emergency: conflicts, the shop PC address, outage numbers ────────────────
 
-  // stock
-  listBatches: (item?: string) => get<StockBatch[]>(`/inventory/batches${item ? `?item=${encodeURIComponent(item)}` : ''}`),
-  currentStock: (item: string) => get<{ itemId: string; quantity: number; unit: string }>(`/inventory/stock?item=${encodeURIComponent(item)}`),
-  lowStock: () => get<LowStockItem[]>('/inventory/low-stock'),
-  listMovements: (item?: string, from?: string, to?: string) => {
-    let url = '/inventory/movements';
-    const qs: string[] = [];
-    if (item) qs.push(`item=${encodeURIComponent(item)}`);
-    if (from) qs.push(`from=${encodeURIComponent(from)}`);
-    if (to) qs.push(`to=${encodeURIComponent(to)}`);
-    if (qs.length) url += '?' + qs.join('&');
-    return get<StockMovement[]>(url);
-  },
-  deductStock: (body: any) => post('/inventory/deduct', body),
-  restoreStock: (body: any) => post('/inventory/restore', body),
+export interface Conflict {
+  id: string; entityType: string; entityId: string; kind: 'edit' | 'table' | 'differs' | 'duplicate'; summary: string; status: string;
+  cloudDoc: Record<string, unknown> | null; pcDoc: Record<string, unknown> | null; createdAt: string; resolvedAt: string | null;
+}
+export interface OutageStats { count: number; totalSeconds: number; longestSeconds: number; since: string }
+export const failoverApi = {
+  conflicts: (all = false) => get<Conflict[]>(`/conflicts${all ? '?all=1' : ''}`),
+  conflictCount: () => get<{ open: number }>('/conflicts/count'),
+  resolve: (id: string, choice: 'pc' | 'cloud') => post<{ ok: true }>(`/conflicts/${id}/resolve`, { choice }),
+  settings: () => get<{ localUrl: string | null; reportedUrl: string | null }>('/failover/settings'),
+  setLocalUrl: (localUrl: string) => post<{ localUrl: string | null; reportedUrl: string | null }>('/failover/settings', { localUrl }),
+  stats: () => get<{ last7: OutageStats; last30: OutageStats }>('/failover/stats'),
+};
 
-  // adjustments
-  listAdjustments: () => get<Adjustment[]>('/inventory/adjustments'),
-  createAdjustment: (data: any) => post<Adjustment>('/inventory/adjustments', data),
+// ─── Billing settings, offers, refunds, day-end money ─────────────────────────
 
-  // wastage
-  listWastage: () => get<WastageRecord[]>('/inventory/wastage'),
-  createWastage: (data: any) => post<WastageRecord>('/inventory/wastage', data),
+export const billingConfigApi = {
+  get: () => get<BillingConfig>('/billing-config'),
+  save: <K extends keyof BillingConfig>(part: K, value: BillingConfig[K]) => put<BillingConfig>(`/billing-config/${part}`, { value }),
+};
 
-  // counts
-  listCounts: () => get<StockCount[]>('/inventory/counts'),
-  createCount: (data: { countDate: string; notes?: string | null }) => post<StockCount>('/inventory/counts', data),
-  recordCountItem: (countId: string, data: { inventoryItemId: string; countedQty: number }) => post<StockCountItem>(`/inventory/counts/${encodeURIComponent(countId)}/items`, data),
-  approveCount: (countId: string) => post<StockCount>(`/inventory/counts/${encodeURIComponent(countId)}/approve`),
+export const brandingApi = {
+  get: () => get<BrandingConfig>('/branding'),
+  save: <K extends keyof BrandingConfig>(part: K, value: BrandingConfig[K]) => put<BrandingConfig>(`/branding/${part}`, value),
+  upiState: () => get<{ upi: BrandingConfig['upi']; failures: number }>('/branding/upi/state'),
+  useUpi: (which: 'primary' | 'backup') => post<BrandingConfig['upi']>(`/branding/upi/use/${which}`),
+  upiFailed: () => post<{ failures: number; switched: boolean; upi: BrandingConfig['upi'] }>('/branding/upi/failed'),
+};
 
-  // reports
-  dayReport: (from: string, to: string) => get<InventoryDayReportRow[]>(`/inventory/reports/day?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+export const offersApi = {
+  list: (all = false) => get<Offer[]>(`/offers${all ? '?all=true' : ''}`),
+  add: (o: Partial<Offer>) => post<Offer>('/offers', o),
+  edit: (id: string, o: Partial<Offer>) => put<Offer>(`/offers/${id}`, o),
+  remove: (id: string) => del<{ ok: true }>(`/offers/${id}`),
+};
 
-  // recipes
-  listRecipes: () => get<Recipe[]>('/inventory/recipes'),
-  getRecipe: (id: string) => get<Recipe>(`/inventory/recipes/${id}`),
-  createRecipe: (data: any) => post<Recipe>('/inventory/recipes', data),
-  updateRecipe: (id: string, data: any) => patch<Recipe>(`/inventory/recipes/${id}`, data),
+export interface RefundRecord {
+  id: string; refundNumber: string; billId: string; billNumber: string; amount: number; mode: string; modeName: string;
+  reason: string; isFull: boolean; createdByName: string; approvedByName: string | null; createdAt: string;
+  items: { billItemId: string; itemName: string; quantity: number; amount: number }[];
+}
 
-  // reservations
-  reserveStock: (body: any) => post<{ reservationId: string }>('/inventory/reserve', body),
-  releaseStock: (reservationId: string) => del(`/inventory/reserve/${encodeURIComponent(reservationId)}`),
+export const refundsApi = {
+  list: (from?: string, to?: string) => get<RefundRecord[]>(`/refunds?${new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) }).toString()}`),
+  forBill: (billId: string) => get<RefundRecord[]>(`/refunds/bill/${billId}`),
+  create: (billId: string, body: { items?: { billItemId: string; quantity: number }[]; amount?: number; mode: string; reason: string }) =>
+    post<RefundRecord>(`/refunds/bill/${billId}`, body),
+};
+
+export interface DayEnd {
+  day: string; opening: number;
+  modes: { mode: string; name: string; isCash: boolean; taken: number; givenBack: number; spent: number; net: number; counted: number | null; difference: number | null }[];
+  bills: { count: number; sales: number; tax: number; discount: number; offers: number; complimentary: number; nonTax: number; voided: number; refunds: number };
+  expenses: { total: number; count: number; waiting: number };
+  expectedCash: number; countedCash: number | null; difference: number | null;
+  closed: boolean; closedAt: string | null; closedByName: string | null; note: string | null;
+}
+
+export const cashflowApi = {
+  today: () => get<{ day: string }>('/cashflow/today'),
+  day: (day: string) => get<DayEnd>(`/cashflow/${day}`),
+  setOpening: (day: string, opening: number) => post<DayEnd>(`/cashflow/${day}/opening`, { opening }),
+  close: (day: string, counted: Record<string, number>, note?: string) => post<DayEnd>(`/cashflow/${day}/close`, { counted, note }),
+};
+
+// ─── Staff, roles, approvals, audit ───────────────────────────────────────────
+
+export const staffApi = {
+  list: () => get<StaffMember[]>('/staff'),
+  create: (b: { name: string; phone?: string; roleId: string; isWaiter: boolean; pin: string; salary?: Salary | null; overrides?: Grants; staffCode?: string }) => post<StaffMember>('/staff', b),
+  update: (id: string, b: { name?: string; phone?: string; roleId?: string; isWaiter?: boolean; overrides?: Grants; staffCode?: string }) => patch<StaffMember>(`/staff/${id}`, b),
+  setActive: (id: string, active: boolean) => post<{ ok: true }>(`/staff/${id}/active`, { active }),
+  setPin: (id: string, newPin: string) => post<{ ok: true }>(`/staff/${id}/pin`, { newPin }),
+  requestSalary: (id: string, b: Salary & { reason: string }) => post<SalaryRequest>(`/staff/${id}/salary-requests`, b),
+  salaryRequests: () => get<SalaryRequest[]>('/staff/salary-requests'),
+  decideSalary: (id: string, approve: boolean, note?: string) => post<{ ok: true }>(`/staff/salary-requests/${id}/decide`, { approve, note }),
+};
+
+export const accessApi = {
+  roles: () => get<RoleInfo[]>('/access/roles'),
+  addRole: (b: { name: string; grants: Grants; isWaiterDefault?: boolean }) => post<RoleInfo>('/access/roles', b),
+  editRole: (id: string, b: { name?: string; grants?: Grants; isWaiterDefault?: boolean }) => patch<RoleInfo>(`/access/roles/${id}`, b),
+  removeRole: (id: string) => del<{ ok: true }>(`/access/roles/${id}`),
+  rules: () => get<{ rules: ApprovalRules; pinLength: number }>('/access/rules'),
+  setRules: (b: { rules?: ApprovalRules; pinLength?: number }) => put<{ rules: ApprovalRules; pinLength: number }>('/access/rules', b),
+  audit: (q: { from?: string; to?: string; action?: string } = {}) => get<AuditEntry[]>(`/access/audit?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString()}`),
+};
+
+export const approvalsApi = {
+  list: () => get<ApprovalRequest[]>('/approvals'),
+  one: (id: string) => get<ApprovalRequest>(`/approvals/${id}`),
+  approvers: (action: string) => get<{ id: string; name: string }[]>(`/approvals/approvers?action=${encodeURIComponent(action)}`),
+  ask: (b: { action: string; method: string; path: string; body: unknown; reason: string }) => post<ApprovalRequest>('/approvals', b),
+  decide: (id: string, approve: boolean, note?: string) => post<{ ok: true }>(`/approvals/${id}/decide`, { approve, note }),
 };
 
 // ─── Formatting helpers (paise → display) ─────────────────────────────────────
@@ -355,3 +502,56 @@ export function rupeesDisplay(paise: number): string {
   const abs = Math.abs(paise);
   return `${neg ? '-' : ''}₹${(abs / 100).toFixed(2)}`;
 }
+
+// ─── Phase 4: holds, expenses, reports ────────────────────────────────────────
+
+export const holdsApi = {
+  active: () => get<Hold[]>('/holds'),
+  history: () => get<Hold[]>('/holds/history'),
+  holdTable: (id: string, reason: string, minutes?: number) => post<Hold>(`/holds/table/${id}`, { reason, minutes }),
+  liftTable: (id: string) => request<Hold>('DELETE', `/holds/table/${id}`, {}),
+  holdService: (id: string, reason: string, minutes?: number) => post<Hold>(`/holds/service/${id}`, { reason, minutes }),
+  liftService: (id: string) => request<Hold>('DELETE', `/holds/service/${id}`, {}),
+};
+
+export const opsConfigApi = {
+  get: () => get<OpsConfig>('/ops-config'),
+  save: <K extends keyof OpsConfig>(part: K, value: OpsConfig[K]) => put<OpsConfig>(`/ops-config/${part}`, value),
+};
+
+export interface NewExpense { categoryId: string; vendorId?: string | null; amount: number; mode: string; note?: string; photo?: string; day?: string }
+
+export const expensesApi = {
+  list: (q: { from?: string; to?: string; status?: string } = {}) =>
+    get<Expense[]>(`/expenses?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString()}`),
+  one: (id: string) => get<Expense>(`/expenses/${id}`),
+  add: (b: NewExpense) => post<Expense>('/expenses', b),
+  decide: (id: string, approve: boolean, note?: string) => post<Expense>(`/expenses/${id}/decide`, { approve, note }),
+  void: (id: string, reason: string) => post<Expense>(`/expenses/${id}/void`, { reason }),
+  recurring: () => get<RecurringExpense[]>('/expenses/recurring'),
+  addRecurring: (b: { categoryId: string; vendorId?: string | null; amount: number; mode: string; note?: string; every: string; startDay?: string }) =>
+    post<RecurringExpense>('/expenses/recurring', b),
+  stopRecurring: (id: string) => post<RecurringExpense>(`/expenses/recurring/${id}/stop`),
+};
+
+function reportQuery(f: Partial<ReportFilters>): string {
+  return new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][]).toString();
+}
+
+export const reportsApi = {
+  kinds: () => get<{ id: string; label: string; hint: string }[]>('/reports/kinds'),
+  run: (kind: string, f: Partial<ReportFilters>) => get<ReportResult>(`/reports/${kind}?${reportQuery(f)}`),
+  /** Downloads a report as a file (the login is sent with the request, so the address itself is no secret). */
+  download: async (kind: string, f: Partial<ReportFilters>, format: 'csv' | 'xlsx' | 'pdf'): Promise<void> => {
+    const res = await fetch(`${BASE}/reports/${kind}/export?${reportQuery({ ...f, format } as Partial<ReportFilters>)}`, { headers: { Authorization: `Bearer ${getToken() ?? ''}` } });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({ message: res.statusText }))) as { message?: string };
+      throw new ApiError(err.message ?? res.statusText, res.status);
+    }
+    const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? `${kind}.${format}`;
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  },
+};

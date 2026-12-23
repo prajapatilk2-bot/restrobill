@@ -1,7 +1,8 @@
 import {
   Controller, Get, Post, Param, Body, Patch, Delete, UseGuards, Query, BadRequestException,
 } from '@nestjs/common';
-import { JwtAuthGuard, Roles, RolesGuard, CurrentUser } from '../auth/guards';
+import { JwtAuthGuard } from '../auth/guards';
+import { PermissionsService } from '../access/permissions.service';
 import { InventoryService } from './inventory.service';
 import type {
   InventoryItem, UnitConversion, Supplier, Purchase, StockBatch, StockMovement,
@@ -25,14 +26,14 @@ function requireBodyNumber(v: unknown, def: number): number {
 }
 
 @Controller('api/inventory')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard)
 export class InventoryController {
   constructor(private readonly inv: InventoryService) {}
 
   // ─── Settings ─────────────────────────────────────────────────────────────
 
   @Get('settings')
-  @Roles('admin', 'cashier', 'waiter')
+  
   settings() {
     return this.inv.getInventorySettings();
   }
@@ -47,13 +48,13 @@ export class InventoryController {
   // ─── Inventory items ──────────────────────────────────────────────────────
 
   @Get('items')
-  @Roles('admin', 'cashier', 'waiter')
+  
   listItems(@Query('active') active: string | undefined) {
     return this.inv.listItems(active === undefined || active !== 'false');
   }
 
   @Get('items/:id')
-  @Roles('admin', 'cashier', 'waiter')
+  
   getItem(@Param('id') id: string) {
     return this.inv.getItem(id);
   }
@@ -86,7 +87,7 @@ export class InventoryController {
   // ─── Unit conversions ─────────────────────────────────────────────────────
 
   @Get('conversions')
-  @Roles('admin', 'cashier', 'waiter')
+  
   listConversions() {
     return this.inv.listConversions();
   }
@@ -101,13 +102,13 @@ export class InventoryController {
   // ─── Suppliers ────────────────────────────────────────────────────────────
 
   @Get('suppliers')
-  @Roles('admin', 'cashier', 'waiter')
+  
   listSuppliers(@Query('active') active: string | undefined) {
     return this.inv.listSuppliers(active === undefined || active !== 'false');
   }
 
   @Get('suppliers/:id')
-  @Roles('admin', 'cashier', 'waiter')
+  
   getSupplier(@Param('id') id: string) {
     return this.inv.getSupplier(id);
   }
@@ -128,13 +129,13 @@ export class InventoryController {
   // ─── Purchases ────────────────────────────────────────────────────────────
 
   @Get('purchases')
-  @Roles('admin', 'cashier', 'waiter')
+  
   listPurchases() {
     return this.inv.listPurchases();
   }
 
   @Get('purchases/:id')
-  @Roles('admin', 'cashier', 'waiter')
+  
   getPurchase(@Param('id') id: string) {
     return this.inv.getPurchase(id);
   }
@@ -154,20 +155,20 @@ export class InventoryController {
   // ─── Batches / stock ──────────────────────────────────────────────────────
 
   @Get('batches')
-  @Roles('admin', 'cashier', 'waiter')
+  
   listBatches(@Query('item') item: string | undefined) {
     return this.inv.listBatches(item);
   }
 
   @Get('stock')
-  @Roles('admin', 'cashier', 'waiter')
+  
   currentStock(@Query('item') item: string | undefined) {
     if (!item) throw new BadRequestException('item query required');
     return { itemId: item, quantity: this.inv.currentStorageQty(item), unit: this.inv.getItem(item).storageUnit };
   }
 
   @Get('low-stock')
-  @Roles('admin', 'cashier', 'waiter')
+  
   lowStock(): LowStockItem[] {
     return this.inv.pendingLowStockAlerts();
   }
@@ -175,7 +176,7 @@ export class InventoryController {
   // ─── Movements ────────────────────────────────────────────────────────────
 
   @Get('movements')
-  @Roles('admin', 'cashier', 'waiter')
+  
   listMovements(@Query('item') item: string | undefined, @Query('from') from: string | undefined, @Query('to') to: string | undefined) {
     return this.inv.listMovements(item, from, to);
   }
@@ -205,7 +206,7 @@ export class InventoryController {
   // ─── Adjustments ──────────────────────────────────────────────────────────
 
   @Get('adjustments')
-  @Roles('admin', 'cashier', 'waiter')
+  
   listAdjustments() {
     return this.inv.listAdjustments();
   }
@@ -226,7 +227,7 @@ export class InventoryController {
   // ─── Wastage ──────────────────────────────────────────────────────────────
 
   @Get('wastage')
-  @Roles('admin', 'cashier', 'waiter')
+  
   listWastage() {
     return this.inv.listWastage();
   }
@@ -247,7 +248,7 @@ export class InventoryController {
   // ─── Stock counts ─────────────────────────────────────────────────────────
 
   @Get('counts')
-  @Roles('admin', 'cashier', 'waiter')
+  
   listCounts() {
     return this.inv.listCounts();
   }
@@ -284,13 +285,13 @@ export class InventoryController {
   // ─── Recipes ──────────────────────────────────────────────────────────────
 
   @Get('recipes')
-  @Roles('admin', 'cashier', 'waiter')
+  
   listRecipes() {
     return this.inv.listRecipes();
   }
 
   @Get('recipes/:id')
-  @Roles('admin', 'cashier', 'waiter')
+  
   getRecipe(@Param('id') id: string) {
     return this.inv.getRecipe(id);
   }
