@@ -50,6 +50,7 @@ jobs:
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_staged"
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_stagee"
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_core1"
+          psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_core2"
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -109,3 +110,11 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://rb@127.0.0.1:5432/rb_core1
         run: pnpm --filter @restrobill/server exec node --test --test-concurrency=1 test/core-phase-1.test.js
+
+      # Core phase 2: offers and refunds reach the shop PC, a refund made during an emergency is handed back once, the
+      # C and L bill letters never clash; plus the update from the previous version and the money checks.
+      - name: Run the billing tests with the cloud (core phase 2)
+        timeout-minutes: 15
+        env:
+          TEST_DATABASE_URL: postgres://rb@127.0.0.1:5432/rb_core2
+        run: pnpm --filter @restrobill/server exec node --test --test-concurrency=1 test/core-phase-2.test.js

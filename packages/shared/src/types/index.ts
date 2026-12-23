@@ -25,11 +25,13 @@ export type TableStatus = 'free' | 'occupied' | 'cleaning';
 
 export type OrderStatus = 'placed' | 'completed' | 'cancelled';
 
-export type OrderType = 'dine_in' | 'takeaway';
+/** The owner's own list of order types: 'dine_in' and 'takeaway' are always there, more can be added. */
+export type OrderType = string;
 
 export type BillStatus = 'finalized' | 'void';
 
-export type PaymentMethod = 'cash' | 'upi' | 'split';
+/** The owner's own list of payment modes: 'cash' and 'upi' are always there, more can be added. */
+export type PaymentMethod = string;
 
 export type PaymentStatus = 'pending' | 'confirmed';
 
@@ -259,12 +261,38 @@ export interface Bill {
   reissuedAsBillId: UUID | null;
   createdAt: string;
   payments: Payment[];
+  /** which kind of order (dine-in, takeaway, delivery …) */
+  orderType: string;
+  packagingAmount: Paise;
+  deliveryAmount: Paise;
+  /** used instead of CGST + SGST when the guest is in another state */
+  igstAmount: Paise;
+  offerDiscount: Paise;
+  offerNames: string;
+  complimentary: boolean;
+  /** what the free items would have cost */
+  complimentaryAmount: Paise;
+  complimentaryReason: string | null;
+  nonTax: boolean;
+  interstate: boolean;
+  pricesIncludeTax: boolean;
+  /** all parts of one split share this */
+  splitGroup: string | null;
+  splitPart: number;
+  splitOf: number;
+  refundedAmount: Paise;
+  /** how this one bill is shared between guests, in paise */
+  paymentPlan: Paise[] | null;
 }
 
 export interface BillItem {
   id: UUID;
   billId: UUID;
   orderItemId: UUID | null;
+  igstAmount?: Paise;
+  complimentary?: boolean;
+  /** how many of this item are on this part of a split */
+  portion?: number | null;
   itemName: string;
   variantName: string | null;
   quantity: number;

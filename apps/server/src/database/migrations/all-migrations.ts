@@ -6,6 +6,11 @@
 export interface Migration {
   name: string;
   sql: string;
+  /**
+   * This migration rebuilds a table (SQLite can not drop a CHECK any other way). Foreign keys are switched off around
+   * it — SQLite only allows that outside a transaction — and checked again afterwards, as the SQLite manual says.
+   */
+  rebuildsTables?: boolean;
 }
 
 // ─── Migration 004 helpers ───────────────────────────────────────────────────
@@ -47,6 +52,23 @@ const SYNC_TRIGGERS: TriggerSpec[] = [
   { table: 'payments', entity: 'payment', id: (r) => `${r}.id`, ops: ['INSERT', 'UPDATE'] },
   { table: 'payment_audit', entity: 'payment', id: (r) => `${r}.payment_id`, ops: ['INSERT'] },
 ];
+
+/** The change-capture triggers of migration 004 for the given tables (a rebuilt table loses its triggers). */
+export function syncTriggersFor(tables: string[]): string {
+  return SYNC_TRIGGERS.filter((t) => tables.includes(t.table)).map((t) => t.ops.map((op) => {
+    const row = op === 'DELETE' ? 'OLD' : 'NEW';
+    const tombstone = op === 'DELETE' && t.deleteIsTombstone;
+    return `
+    CREATE TRIGGER IF NOT EXISTS trg_sync_${t.table}_${op.toLowerCase()}
+    AFTER ${op} ON ${t.table}
+    WHEN (SELECT paired FROM sync_flags WHERE id = 1) = 1
+    BEGIN
+      INSERT INTO sync_outbox (entity, entity_id, op, origin, changed_at)
+      VALUES ('${t.entity}', ${t.id(row)}, '${tombstone ? 'delete' : 'upsert'}',
+              (SELECT applying_cloud FROM sync_flags WHERE id = 1), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;`;
+  }).join('\n')).join('\n');
+}
 
 function buildCloudSyncMigration(): string {
   const parts: string[] = [`
@@ -679,6 +701,141 @@ export const ALL_MIGRATIONS: Migration[] = [
         { table: 'approvals', entity: 'approval' },
         { table: 'audit_log', entity: 'audit' },
         { table: 'app_config', entity: 'app_config' },
+      ])}
+    `,
+  },
+  {
+    name: '009_billing_core',
+    rebuildsTables: true,
+    sql: `
+      -- Bills: what kind of order, which rules were used, and the money that phase 2 adds. Old bills keep working:
+      -- every column has a default that means "as before".
+      ALTER TABLE bills ADD COLUMN order_type      TEXT    NOT NULL DEFAULT 'dine_in';
+      ALTER TABLE bills ADD COLUMN packaging_amount INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bills ADD COLUMN delivery_amount  INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bills ADD COLUMN igst_amount      INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bills ADD COLUMN offer_discount   INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bills ADD COLUMN offer_names      TEXT    NOT NULL DEFAULT '';
+      ALTER TABLE bills ADD COLUMN complimentary    INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bills ADD COLUMN complimentary_amount INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bills ADD COLUMN complimentary_reason TEXT;
+      ALTER TABLE bills ADD COLUMN non_tax          INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bills ADD COLUMN interstate       INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bills ADD COLUMN prices_include_tax INTEGER NOT NULL DEFAULT 0;
+      -- a bill that is one part of a split: all parts of one split share the same group
+      ALTER TABLE bills ADD COLUMN split_group    TEXT;
+      ALTER TABLE bills ADD COLUMN split_part     INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bills ADD COLUMN split_of       INTEGER NOT NULL DEFAULT 0;
+      -- how one bill is shared between guests: a list of amounts in paise
+      ALTER TABLE bills ADD COLUMN payment_plan   TEXT;
+      ALTER TABLE bill_items ADD COLUMN igst_amount   INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bill_items ADD COLUMN complimentary INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bill_items ADD COLUMN portion       INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bill_items ADD COLUMN menu_item_id  TEXT;
+      -- payments: the mode is now the owner's own list, so the old CHECK (cash/upi/split) has to go. SQLite can not
+      -- drop a CHECK, so the table is rebuilt with the same rows.
+      CREATE TABLE payments_new (
+        id           TEXT PRIMARY KEY,
+        bill_id      TEXT NOT NULL REFERENCES bills(id),
+        method       TEXT NOT NULL,
+        amount       INTEGER NOT NULL,
+        status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed')),
+        upi_ref      TEXT,
+        confirmed_by TEXT REFERENCES users(id),
+        confirmed_at TEXT,
+        created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id    TEXT NOT NULL DEFAULT ''
+      );
+      INSERT INTO payments_new SELECT id,bill_id,method,amount,status,upi_ref,confirmed_by,confirmed_at,created_at,device_id FROM payments;
+      DROP TABLE payments;
+      ALTER TABLE payments_new RENAME TO payments;
+
+      -- Orders: takeaway and delivery are not the only kinds any more; the old CHECK is rebuilt the same way.
+      CREATE TABLE orders_new (
+        id               TEXT PRIMARY KEY,
+        table_id         TEXT REFERENCES restaurant_tables(id),
+        order_type       TEXT NOT NULL DEFAULT 'dine_in',
+        status           TEXT NOT NULL DEFAULT 'placed' CHECK (status IN ('placed','completed','cancelled')),
+        waiter_user_id   TEXT NOT NULL REFERENCES users(id),
+        customer_name    TEXT,
+        customer_mobile  TEXT,
+        idempotency_key  TEXT NOT NULL UNIQUE,
+        notes            TEXT,
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+      INSERT INTO orders_new SELECT id,table_id,order_type,status,waiter_user_id,customer_name,customer_mobile,idempotency_key,notes,created_at,updated_at,device_id FROM orders;
+      DROP TABLE orders;
+      ALTER TABLE orders_new RENAME TO orders;
+      ALTER TABLE order_items ADD COLUMN complimentary INTEGER NOT NULL DEFAULT 0;
+
+      -- Money given back. The original bill is never changed: this is a credit note of its own.
+      CREATE TABLE IF NOT EXISTS refunds (
+        id            TEXT PRIMARY KEY,
+        refund_number TEXT NOT NULL UNIQUE,
+        bill_id       TEXT NOT NULL REFERENCES bills(id),
+        amount        INTEGER NOT NULL CHECK (amount > 0),
+        mode          TEXT NOT NULL,
+        reason        TEXT NOT NULL,
+        is_full       INTEGER NOT NULL DEFAULT 0,
+        created_by    TEXT NOT NULL REFERENCES users(id),
+        approved_by   TEXT REFERENCES users(id),
+        created_at    TEXT NOT NULL,
+        device_id     TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE IF NOT EXISTS refund_items (
+        id           TEXT PRIMARY KEY,
+        refund_id    TEXT NOT NULL REFERENCES refunds(id),
+        bill_item_id TEXT NOT NULL,
+        item_name    TEXT NOT NULL,
+        quantity     INTEGER NOT NULL,
+        amount       INTEGER NOT NULL,
+        device_id    TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_refunds_bill ON refunds(bill_id);
+
+      -- Offers, and one row for each time an offer was used (for the limits and the reports).
+      CREATE TABLE IF NOT EXISTS offers (
+        id         TEXT PRIMARY KEY,
+        name       TEXT NOT NULL,
+        data       TEXT NOT NULL,
+        is_active  INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        device_id  TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE IF NOT EXISTS offer_usages (
+        id              TEXT PRIMARY KEY,
+        offer_id        TEXT NOT NULL,
+        offer_name      TEXT NOT NULL,
+        bill_id         TEXT NOT NULL,
+        customer_mobile TEXT,
+        amount          INTEGER NOT NULL,
+        used_at         TEXT NOT NULL,
+        device_id       TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_offer_usage ON offer_usages(offer_id, used_at);
+
+      -- Day end: the cash the day started with, what was counted, and the difference.
+      CREATE TABLE IF NOT EXISTS cash_days (
+        id            TEXT PRIMARY KEY,
+        opening       INTEGER NOT NULL DEFAULT 0,
+        counted       TEXT NOT NULL DEFAULT '{}',
+        note          TEXT,
+        closed_at     TEXT,
+        closed_by     TEXT REFERENCES users(id),
+        opened_by     TEXT REFERENCES users(id),
+        updated_at    TEXT NOT NULL,
+        device_id     TEXT NOT NULL DEFAULT ''
+      );
+      ${syncTriggersFor(['payments', 'orders'])}
+      ${coreTriggers([
+        { table: 'refunds', entity: 'refund' },
+        { table: 'refund_items', entity: 'refund', id: (r) => `${r}.refund_id` },
+        { table: 'offers', entity: 'offer' },
+        { table: 'offer_usages', entity: 'offer_usage' },
+        { table: 'cash_days', entity: 'cash_day' },
       ])}
     `,
   },

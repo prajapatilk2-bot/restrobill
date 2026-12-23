@@ -556,7 +556,20 @@ Every new table joins the rules above through one list, `apps/server/src/modules
 | role, rule/setting (`app_config`), salary | yes | different on both sides → **Conflicts screen** |
 | salary request, approval | yes | added once; a decision (pending → approved/rejected) is filled in once, never undone |
 | audit line | yes | added once; can never be changed (the database refuses edits) |
+| credit note (`refunds`, `refund_items`) | yes | added once; never edited anywhere (like bills and payments) |
+| offer | yes | different on both sides → **Conflicts screen** |
+| offer used (`offer_usages`) | yes | added once (that is how a usage limit survives an outage) |
+| the day's cash (`cash_days`) | yes | different on both sides → **Conflicts screen** |
 
 These records are captured only on the cloud and on a PC paired with it (`sync_flags.core_capture`), never sent to
 the older owner-report cloud. Bill, KOT and refund numbers keep the C (cloud) and L (shop PC) series.
+
+**Why a bill never carries the amount given back.** A finalized bill is append-only: the cloud refuses an edit to it
+from the shop PC. So the money given back is *counted from the credit notes* each time a bill is read, instead of
+being stored on the bill. A refund made during an outage therefore shows up correctly on the cloud as soon as the
+credit note is handed back — nothing has to be edited.
+
+Checked by `apps/server/test/core-phase-2.test.js` (cloud + PC): the offer reaches the PC, the PC gives money back
+during an outage with the `L-CN-…` number, the credit note arrives on the cloud exactly once, the cloud bill is
+unchanged, and everything survives a cloud restart (the working copy is rebuilt from PostgreSQL).
 

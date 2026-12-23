@@ -12,6 +12,7 @@ import { EventsService } from '../events/events.service';
 import { SettingsService } from '../settings/settings.service';
 import { BillingService } from '../billing/billing.service';
 import { OrdersService } from '../orders/orders.service';
+import { BillingConfigService } from '../catalog/billing-config.service';
 import type { Payment, PaymentMethod } from '@restrobill/shared';
 
 interface PaymentRow {
@@ -30,6 +31,7 @@ export class PaymentsService {
     private readonly settings: SettingsService,
     private readonly billing: BillingService,
     private readonly orders: OrdersService,
+    private readonly config: BillingConfigService,
   ) {}
 
   // ─── Create payment (pending until cashier confirms) ──────────────────────
@@ -38,10 +40,13 @@ export class PaymentsService {
     billId: string,
     method: PaymentMethod,
     amount: number,
+    reference?: string,
+    byUserId?: string,
   ): Payment {
     const bill = this.billing.getBill(billId);
     if (bill.status === 'void') throw new ConflictException('Bill is voided');
     if (!Number.isInteger(amount) || amount <= 0) throw new BadRequestException('Payment amount must be more than zero');
+    const mode = this.config.paymentMode(method);
 
     // Check we're not over-paying
     const alreadyPaid = bill.payments
@@ -50,22 +55,28 @@ export class PaymentsService {
     if (alreadyPaid >= bill.grandTotal) {
       throw new ConflictException('Bill is already fully paid');
     }
+    if (alreadyPaid + amount > bill.grandTotal) {
+      throw new BadRequestException(`That is more than the bill. Only ₹${((bill.grandTotal - alreadyPaid) / 100).toFixed(2)} is left to pay.`);
+    }
 
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
 
     this.db.raw
       .prepare(
-        `INSERT INTO payments(id,bill_id,method,amount,status,created_at,device_id)
-         VALUES(?,?,?,?,'pending',?,?)`,
+        `INSERT INTO payments(id,bill_id,method,amount,status,upi_ref,created_at,device_id)
+         VALUES(?,?,?,?,'pending',?,?,?)`,
       )
-      .run(id, billId, method, amount, now, this.db.deviceId);
+      .run(id, billId, mode.id, amount, reference?.trim() || null, now, this.db.deviceId);
 
     this.db.raw
       .prepare(`INSERT INTO payment_audit(id,payment_id,action,performed_by,notes,created_at) VALUES(?,?,'created',?,?,?)`)
       .run(crypto.randomUUID(), id, bill.createdBy, `method=${method} amount=${amount}`, now);
 
     this.events.emit('payment.created', { paymentId: id, billId, method, amount });
+    // Modes the owner marked "cashier confirms the money" (UPI, card …) wait for the Confirm button. The rest — cash
+    // in hand, normally — are counted at once: the cashier already typed the amount.
+    if (!mode.needsConfirmation) return this.confirmPayment(id, byUserId ?? bill.createdBy, reference);
     return this.getPayment(id);
   }
 
@@ -80,11 +91,14 @@ export class PaymentsService {
       .get(paymentId) as PaymentRow | undefined;
     if (!pay) throw new NotFoundException('Payment not found');
     if (pay.status === 'confirmed') return this.getPayment(paymentId);
+    // some modes must carry a reference number (the UPI reference, the card slip number); it is known only now
+    const mode = this.config.paymentMode(pay.method);
+    if (mode.needsReference && !(cleanRef ?? pay.upi_ref)) throw new BadRequestException(`${mode.name} needs a reference number.`);
 
     const now = new Date().toISOString();
     this.db.raw
       .prepare(`UPDATE payments SET status='confirmed', confirmed_by=?, confirmed_at=?, upi_ref=? WHERE id=?`)
-      .run(confirmedByUserId, now, cleanRef ?? null, paymentId);
+      .run(confirmedByUserId, now, cleanRef ?? pay.upi_ref ?? null, paymentId);
 
     this.db.raw
       .prepare(`INSERT INTO payment_audit(id,payment_id,action,performed_by,notes,created_at) VALUES(?,?,'confirmed',?,?,?)`)

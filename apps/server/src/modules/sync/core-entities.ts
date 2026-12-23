@@ -24,6 +24,16 @@ export const CORE_ENTITIES: readonly CoreEntity[] = [
   { type: 'salary_request', table: 'salary_requests', merge: 'once', label: 'salary request', status: { column: 'status', open: 'pending', fill: ['decided_by', 'decided_at', 'note'] } },
   { type: 'approval', table: 'approvals', merge: 'once', label: 'approval', status: { column: 'status', open: 'pending', fill: ['decided_by', 'decided_at', 'note', 'used_at'] } },
   { type: 'audit', table: 'audit_log', merge: 'append', label: 'audit entry' },
+  // phase 2
+  { type: 'refund', table: 'refunds', merge: 'append', label: 'refund (credit note)' },
+  { type: 'offer', table: 'offers', merge: 'edit', label: 'offer' },
+  { type: 'offer_usage', table: 'offer_usages', merge: 'append', label: 'use of an offer' },
+  { type: 'cash_day', table: 'cash_days', merge: 'edit', label: 'day-end cash count' },
 ];
+
+/** Rows that belong to another record and travel with it (the parent's id is the document's id). */
+export const CORE_CHILDREN: Record<string, { table: string; parent: string }[]> = {
+  refund: [{ table: 'refund_items', parent: 'refund_id' }],
+};
 
 export const coreEntity = (type: string): CoreEntity | undefined => CORE_ENTITIES.find((e) => e.type === type);

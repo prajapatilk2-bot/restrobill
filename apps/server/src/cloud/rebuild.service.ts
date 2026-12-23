@@ -3,7 +3,7 @@ import { DatabaseService } from '../database/database.service';
 import { SafeStoreService } from './safe-store';
 import { applyDoc, resetColumnCache } from './apply-doc';
 import { ALL_SPECS } from './entities';
-import { CORE_ENTITIES } from '../modules/sync/core-entities';
+import { CORE_ENTITIES, CORE_CHILDREN } from '../modules/sync/core-entities';
 import * as bcrypt from 'bcryptjs';
 import { openPinHash, unusablePinHash, PinVaultError } from './pin-vault';
 
@@ -17,6 +17,7 @@ import { openPinHash, unusablePinHash, PinVaultError } from './pin-vault';
  */
 export const OWNED_TABLES = [
   ...CORE_ENTITIES.map((e) => e.table),
+  ...Object.values(CORE_CHILDREN).flat().map((c) => c.table),
   'whatsapp_queue',
   'print_jobs',
   'printer_setup',
