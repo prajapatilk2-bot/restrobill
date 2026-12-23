@@ -171,7 +171,7 @@ test('a cash expense lowers the cash in the drawer; a photo is asked for above t
   await page.getByTestId('exp-amount').fill('300');
   await page.getByTestId('exp-note').fill('Atta and oil');
   await page.getByTestId('exp-save').click();
-  await expect(page.getByText('Expense saved')).toBeVisible();
+  await expect(page.getByText('Expense saved').last()).toBeVisible();
   const row = page.getByTestId('expense-row').filter({ hasText: 'Atta and oil' });
   await expect(row).toContainText('Groceries');
   await expect(row).toContainText('Sharma Kirana');
@@ -187,7 +187,7 @@ test('a cash expense lowers the cash in the drawer; a photo is asked for above t
   await expect(page.getByTestId('photo-preview')).toBeVisible();
   await expect(page.getByTestId('exp-save')).toBeEnabled();
   await page.getByTestId('exp-save').click();
-  await expect(page.getByText('Expense saved')).toBeVisible();
+  await expect(page.getByText('Expense saved').last()).toBeVisible();
   const gas = page.getByTestId('expense-row').filter({ hasText: 'Gas cylinders' });
   await expect(gas).toContainText('Approved');
   await gas.getByTestId('exp-photo').click();
