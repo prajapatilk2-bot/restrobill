@@ -52,6 +52,7 @@ jobs:
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_core1"
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_core2"
           psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_core3"
+          psql -h 127.0.0.1 -U rb -d rb_test -c "CREATE DATABASE rb_core4"
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -127,3 +128,12 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://rb@127.0.0.1:5432/rb_core3
         run: pnpm --filter @restrobill/server exec node --test --test-concurrency=1 test/core-phase-3.test.js
+
+      # Core phase 4: holds, tables with sections and expenses reach the shop PC, an expense made during an emergency is
+      # handed back exactly once, a repeating expense is never doubled; plus the update from phase 3, the rules and the
+      # report numbers.
+      - name: Run the tables, expenses and reports tests with the cloud (core phase 4)
+        timeout-minutes: 15
+        env:
+          TEST_DATABASE_URL: postgres://rb@127.0.0.1:5432/rb_core4
+        run: pnpm --filter @restrobill/server exec node --test --test-concurrency=1 test/core-phase-4.test.js

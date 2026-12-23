@@ -15,6 +15,8 @@ import UsersPage from './pages/Users';
 import RolesPage from './pages/Roles';
 import BillingSettingsPage from './pages/BillingSettings';
 import BrandingPage from './pages/Branding';
+import ReportsPage from './pages/Reports';
+import ExpensesPage from './pages/Expenses';
 import OffersPage from './pages/Offers';
 import DayEndPage from './pages/DayEnd';
 import ApprovalsPage from './pages/Approvals';
@@ -36,6 +38,9 @@ import PrinterHelpPage from './pages/PrinterHelp';
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5000 } } });
 
+/** Any one of these shows the Reports link; each report still checks its own permission. */
+const REPORT_PERMS = ['reports.sales', 'reports.menu', 'reports.staff', 'reports.gst', 'reports.expenses', 'reports.nonTax', 'reports.cashflow'];
+
 function Layout() {
   const { user, logout } = useAuthStore();
   const can = useCan();
@@ -47,6 +52,8 @@ function Layout() {
     { to: '/admin/billing',   label: '🧾 Billing rules', perm: 'settings.general' },
     { to: '/admin/branding',  label: '🎨 Bill design', perm: 'settings.general' },
     { to: '/admin/offers',    label: '🎁 Offers',     perm: 'offers.manage' },
+    { to: '/admin/reports',    label: '📈 Reports',    perm: 'reports.any' },
+    { to: '/admin/expenses',   label: '🧾 Expenses',   perm: 'expenses.add' },
     { to: '/admin/day-end',   label: '💰 Day\u2019s money', perm: 'reports.cashflow' },
     { to: '/admin/users',     label: '👤 Staff',      perm: 'staff.manage' },
     { to: '/admin/roles',     label: '🔐 Roles',      perm: 'roles.manage' },
@@ -60,7 +67,7 @@ function Layout() {
     { to: '/admin/plan',      label: '💡 Free or paid?', perm: 'settings.cloud' },
     { to: '/admin/system',    label: '🛠️ System',     perm: 'settings.system' },
     { to: '/admin/cloud',     label: '☁️ Cloud Sync', perm: 'settings.cloud' },
-  ].filter((l) => can(l.perm));
+  ].filter((l) => (l.perm === 'reports.any' ? REPORT_PERMS.some((k) => can(k)) : can(l.perm)));
   if (!can('admin.open')) {
     return (
       <div className="flex flex-col items-center justify-center h-screen gap-3 text-gray-700" data-testid="not-allowed">
@@ -103,6 +110,8 @@ function Layout() {
           <Route path="branding"  element={<BrandingPage />} />
           <Route path="offers"    element={<OffersPage />} />
           <Route path="day-end"   element={<DayEndPage />} />
+          <Route path="reports"   element={<ReportsPage />} />
+          <Route path="expenses"  element={<ExpensesPage />} />
           <Route path="approvals" element={<ApprovalsPage />} />
           <Route path="audit"     element={<AuditLogPage />} />
           <Route path="settings"   element={<SettingsPage />} />

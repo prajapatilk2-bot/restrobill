@@ -48,9 +48,12 @@ export default function WaiterTablesPage() {
             <button
               key={t.id}
               onClick={() => navigate(`/waiter/order/${t.id}`)}
-              disabled={t.status === 'cleaning'}
+              disabled={t.status === 'cleaning' || !!t.hold}
+              title={t.hold ? `On hold: ${t.hold.reason || 'no reason given'}` : undefined}
               className={`p-4 rounded-xl border text-center transition-all active:scale-95 ${
-                t.status === 'free'
+                t.hold
+                  ? 'bg-gray-100 border-gray-300 text-gray-500 cursor-not-allowed'
+                  : t.status === 'free'
                   ? 'bg-green-50 border-green-200 text-green-800'
                   : t.status === 'occupied'
                   ? 'bg-red-50 border-red-200 text-red-800'
@@ -58,7 +61,8 @@ export default function WaiterTablesPage() {
               }`}
             >
               <div className="font-bold text-lg">{t.name}</div>
-              <div className="text-xs mt-0.5 capitalize">{t.status}</div>
+              <div className="text-xs mt-0.5 capitalize">{t.hold ? 'on hold' : t.status}</div>
+              {t.hold && <div className="text-[10px] mt-0.5 leading-tight">{t.hold.reason}</div>}
             </button>
           ))}
         </div>

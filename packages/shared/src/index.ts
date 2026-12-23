@@ -9,3 +9,4 @@ export * from './bill-math';
 export * from './offers';
 export * from './branding';
 export * from './ticket';
+export * from './ops-config';

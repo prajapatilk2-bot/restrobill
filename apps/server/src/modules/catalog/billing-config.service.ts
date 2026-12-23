@@ -6,6 +6,7 @@ import {
 } from '@restrobill/shared';
 import { DatabaseService } from '../../database/database.service';
 import { AuditService } from '../access/audit.service';
+import { HoldsService } from './holds.service';
 import { PermissionsService } from '../access/permissions.service';
 import type { JwtPayload } from '../auth/auth.service';
 
@@ -31,6 +32,7 @@ export class BillingConfigService {
     private readonly db: DatabaseService,
     private readonly perms: PermissionsService,
     private readonly audit: AuditService,
+    private readonly holds: HoldsService,
   ) {}
 
   all(): BillingConfig {
@@ -57,6 +59,9 @@ export class BillingConfigService {
     const t = this.orderType(id);
     if (!t.enabled) throw new ConflictException(`${t.name} is switched off.`);
     if (t.onHold) throw new ConflictException(`${t.name} is on hold${t.holdReason ? `: ${t.holdReason}` : ''}. No new orders are taken.`);
+    // a hold put on from the POS (it can lift itself at a set time)
+    const hold = this.holds.active('service', id);
+    if (hold) throw new ConflictException(`${t.name} is on hold${hold.reason ? `: ${hold.reason}` : ''}. No new orders are taken.`);
     return t;
   }
 

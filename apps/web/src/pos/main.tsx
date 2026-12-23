@@ -16,6 +16,7 @@ import BillingPage from './pages/Billing';
 import BillsHistoryPage from './pages/BillsHistory';
 import PrintQueuePage from './pages/PrintQueue';
 import ChangeRequestsPage from './pages/ChangeRequests';
+import PosExpensesPage from './pages/Expenses';
 import { PrintBanner, useAutoBrowserPrint } from '../lib/browser-print';
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5000 } } });
@@ -35,6 +36,7 @@ function Layout() {
             { to: '/pos/tables', label: '🪑 Tables' },
             { to: '/pos/bills',  label: '🧾 Bills' },
             { to: '/pos/requests', label: '🙋 Waiter requests' },
+            { to: '/pos/expenses', label: '💸 Expenses' },
             { to: '/pos/print',  label: '🖨️ Print Queue' },
           ].map((l) => (
             <NavLink key={l.to} to={l.to}
@@ -54,6 +56,7 @@ function Layout() {
           <Route path="tables/:id"   element={<BillingPage />} />
           <Route path="bills"        element={<BillsHistoryPage />} />
           <Route path="requests"     element={<ChangeRequestsPage />} />
+          <Route path="expenses"     element={<PosExpensesPage />} />
           <Route path="print"        element={<PrintQueuePage />} />
           <Route path="*"            element={<Navigate to="tables" replace />} />
         </Routes>

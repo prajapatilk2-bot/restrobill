@@ -562,6 +562,10 @@ Every new table joins the rules above through one list, `apps/server/src/modules
 | the day's cash (`cash_days`) | yes | different on both sides → **Conflicts screen** |
 | waiter's request to change an order (`kot_change_requests`) | yes | added once; the answer (pending → done/refused) is filled in once |
 | the shop's look and UPI ids (`branding.*` in `app_config`) | yes | different on both sides → **Conflicts screen** |
+| hold on a table or service (`holds`) | yes | added once; being lifted is filled in once. A hold that runs out is worked out from the clock, never written |
+| expense (`expenses`) | yes | added once; approval (pending → approved/refused) filled in once; never edited |
+| cancelled expense (`expense_voids`) | yes | added once (it is a separate record, so the expense itself is never edited) |
+| repeating expense (`expense_recurring`) | yes | added once; stopping it is filled in once |
 
 These records are captured only on the cloud and on a PC paired with it (`sync_flags.core_capture`), never sent to
 the older owner-report cloud. Bill, KOT and refund numbers keep the C (cloud) and L (shop PC) series.
@@ -583,3 +587,19 @@ payments that did not come (`upi.failures`) is kept the same way. No gateway sec
 
 Checked by `apps/server/test/core-phase-3.test.js` (cloud + PC): the look and the UPI ids reach the PC, a waiter's request
 made on the PC during an outage is handed back exactly once, can be answered on the cloud, and survives a cloud restart.
+
+**Phase 4 (tables, holds, expenses, reports).** Tables get a `section` and an `is_active` flag (a removed table is hidden, never
+deleted, so the bills made on it keep its name; the older "the side that holds an open order wins" rule for tables still
+applies). Holds and expenses follow the table above.
+
+*A repeating expense is made on whichever machine looks first, with a fixed id worked out from the repeating expense and the
+day* (`occurrenceId`). The cloud and the shop PC therefore make the same row and the hand-back sees "already there": it can
+never be doubled, and nothing has to run in the background. If the day it belongs to is already closed it is put on today
+instead, so a closed day never changes.
+
+*Reports are never stored.* They are worked out from bills, payments, credit notes and expenses every time, in the shop's own
+timezone (`util/shop-time.ts`), so there is nothing to copy between the cloud and the PC and nothing that can disagree.
+
+Checked by `apps/server/test/core-phase-4.test.js` (cloud + PC): the table, its section and its hold reach the PC; a hold lifted
+and an expense made on the PC during an outage arrive on the cloud exactly once; the repeating rent is there once on both
+sides; and it all survives a cloud restart.

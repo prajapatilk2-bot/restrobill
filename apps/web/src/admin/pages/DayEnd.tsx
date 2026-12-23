@@ -1,22 +1,23 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { cashflowApi, rupeesDisplay } from '../../lib/api';
 import { Badge, Button, Input } from '../../components';
 import { useCan } from '../../lib/permissions';
 
-const today = () => new Date().toLocaleDateString('en-CA');
-
 /** The day's money: what came in by each mode, what went back out, and whether the cash drawer agrees. */
 export default function DayEndPage() {
   const qc = useQueryClient();
   const can = useCan();
-  const [day, setDay] = useState(today());
+  // "today" is the shop's today, asked from the server (a browser or a cloud server may be in another timezone)
+  const [day, setDay] = useState('');
+  const { data: shopToday } = useQuery({ queryKey: ['cashflow-today'], queryFn: cashflowApi.today });
+  useEffect(() => { if (!day && shopToday) setDay(shopToday.day); }, [day, shopToday]);
   const [counted, setCounted] = useState<Record<string, string>>({});
   const [opening, setOpening] = useState('');
   const [note, setNote] = useState('');
 
-  const { data, isLoading, isError, error } = useQuery({ queryKey: ['cashflow', day], queryFn: () => cashflowApi.day(day) });
+  const { data, isLoading, isError, error } = useQuery({ queryKey: ['cashflow', day], queryFn: () => cashflowApi.day(day), enabled: !!day });
 
   const saveOpening = useMutation({
     mutationFn: () => cashflowApi.setOpening(day, Math.round((parseFloat(opening) || 0) * 100)),
@@ -70,7 +71,7 @@ export default function DayEndPage() {
         <h2 className="font-semibold text-sm mb-2">Money by payment mode</h2>
         <table className="w-full text-sm">
           <thead className="text-xs text-gray-500">
-            <tr><th className="text-left py-1">Mode</th><th className="text-right">Taken</th><th className="text-right">Given back</th><th className="text-right">Net</th>
+            <tr><th className="text-left py-1">Mode</th><th className="text-right">Taken</th><th className="text-right">Given back</th><th className="text-right">Spent</th><th className="text-right">Net</th>
               {!data.closed && can('cash.manage') && <th className="text-right">Counted</th>}</tr>
           </thead>
           <tbody>
@@ -79,6 +80,7 @@ export default function DayEndPage() {
                 <td className="py-1">{m.name}{m.isCash && <span className="text-xs text-gray-400"> (cash)</span>}</td>
                 <td className="text-right">{rupeesDisplay(m.taken)}</td>
                 <td className="text-right text-red-600">{m.givenBack ? `−${rupeesDisplay(m.givenBack)}` : '—'}</td>
+                <td className="text-right text-red-600" data-testid={`cash-spent-${m.mode}`}>{m.spent ? `−${rupeesDisplay(m.spent)}` : '—'}</td>
                 <td className="text-right font-medium">{rupeesDisplay(m.net)}</td>
                 {!data.closed && can('cash.manage') && (
                   <td className="text-right">
@@ -119,6 +121,8 @@ export default function DayEndPage() {
         <div className="flex justify-between"><span>Non-tax bills</span><span data-testid="nontax-total">{rupeesDisplay(data.bills.nonTax)}</span></div>
         <div className="flex justify-between"><span>Cancelled (void)</span><span>{rupeesDisplay(data.bills.voided)}</span></div>
         <div className="flex justify-between"><span>Given back (refunds)</span><span>−{rupeesDisplay(data.bills.refunds)}</span></div>
+        <div className="flex justify-between"><span>Spent on expenses</span><span data-testid="expenses-total">−{rupeesDisplay(data.expenses.total)}</span></div>
+        {data.expenses.waiting > 0 && <div className="text-xs text-amber-700">{data.expenses.waiting} expense{data.expenses.waiting > 1 ? 's are' : ' is'} waiting to be approved and not counted yet.</div>}
       </section>
 
       {can('cash.manage') && !data.closed && (
