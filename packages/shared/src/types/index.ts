@@ -25,13 +25,11 @@ export type TableStatus = 'free' | 'occupied' | 'cleaning';
 
 export type OrderStatus = 'placed' | 'completed' | 'cancelled';
 
-/** The owner's own list of order types: 'dine_in' and 'takeaway' are always there, more can be added. */
-export type OrderType = string;
+export type OrderType = 'dine_in' | 'takeaway';
 
 export type BillStatus = 'finalized' | 'void';
 
-/** The owner's own list of payment modes: 'cash' and 'upi' are always there, more can be added. */
-export type PaymentMethod = string;
+export type PaymentMethod = 'cash' | 'upi' | 'split';
 
 export type PaymentStatus = 'pending' | 'confirmed';
 
@@ -76,13 +74,7 @@ export interface RestaurantSettings {
 export interface User {
   id: UUID;
   name: string;
-  /** the old, coarse role; what a person may really do is in `permissions` */
   role: UserRole;
-  roleId?: string;
-  roleName?: string;
-  isWaiter?: boolean;
-  /** what this person may do right now (role + own exceptions + the waiter switch) */
-  permissions?: import('../permissions').Grants;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -92,12 +84,8 @@ export interface RestaurantTable {
   id: UUID;
   name: string;
   capacity: number;
-  /** the part of the restaurant it is in: "Garden", "AC hall", "Roof" ('' = none) */
-  section: string;
   status: TableStatus;
   currentOrderId: UUID | null;
-  /** set while the table is held back: no orders are taken */
-  hold: { id: UUID; reason: string; heldByName: string; heldAt: string; releaseAt: string | null } | null;
   updatedAt: string;
 }
 
@@ -156,8 +144,6 @@ export interface Order {
   customerMobile: string | null;
   idempotencyKey: string;
   notes: string | null;
-  /** how many people are eating (printed on the KOT and the bill if the owner wants it) */
-  covers: number;
   createdAt: string;
   updatedAt: string;
   deviceId: string;
@@ -180,10 +166,6 @@ export interface OrderItem {
   cgstRate: BasisPoints;
   sgstRate: BasisPoints;
   cancelledAt: string | null;
-  /** which course it belongs to: 1 = starters, 2 = main, 3 = sweet … (0 = not set) */
-  course: number;
-  /** send it first */
-  priority: boolean;
   addons: OrderItemAddon[];
 }
 
@@ -203,19 +185,8 @@ export interface KotTicket {
   tableName: string | null;
   waiterName: string;
   kotNumber: number;
-  /** 'L' on a paired standby PC, so its numbers can never look like the cloud's. Empty everywhere else. */
-  kotSeries?: string;
   isCancel: boolean;
-  /** items added to an order the kitchen already has: the ticket says UPDATE */
-  isUpdate: boolean;
   isReprint: boolean;
-  /** which kind of order (dine-in, takeaway, delivery …) */
-  orderType: string;
-  /** the waiter's short code, so the kitchen knows whose order it is without reading a name */
-  waiterCode: string;
-  covers: number;
-  /** why the items were cancelled or changed */
-  reason: string | null;
   printedAt: string | null;
   /** set when the kitchen presses "Ready" on the Kitchen screen */
   readyAt: string | null;
@@ -231,8 +202,6 @@ export interface KotItem {
   variantName: string | null;
   quantity: number;
   instructions: string | null;
-  course: number;
-  priority: boolean;
   addons: { name: string; qty: number }[];
 }
 
@@ -282,38 +251,12 @@ export interface Bill {
   reissuedAsBillId: UUID | null;
   createdAt: string;
   payments: Payment[];
-  /** which kind of order (dine-in, takeaway, delivery …) */
-  orderType: string;
-  packagingAmount: Paise;
-  deliveryAmount: Paise;
-  /** used instead of CGST + SGST when the guest is in another state */
-  igstAmount: Paise;
-  offerDiscount: Paise;
-  offerNames: string;
-  complimentary: boolean;
-  /** what the free items would have cost */
-  complimentaryAmount: Paise;
-  complimentaryReason: string | null;
-  nonTax: boolean;
-  interstate: boolean;
-  pricesIncludeTax: boolean;
-  /** all parts of one split share this */
-  splitGroup: string | null;
-  splitPart: number;
-  splitOf: number;
-  refundedAmount: Paise;
-  /** how this one bill is shared between guests, in paise */
-  paymentPlan: Paise[] | null;
 }
 
 export interface BillItem {
   id: UUID;
   billId: UUID;
   orderItemId: UUID | null;
-  igstAmount?: Paise;
-  complimentary?: boolean;
-  /** how many of this item are on this part of a split */
-  portion?: number | null;
   itemName: string;
   variantName: string | null;
   quantity: number;
@@ -390,10 +333,6 @@ export interface AuthLoginRequest {
 export interface AuthLoginResponse {
   token: string;
   user: User;
-  /** true while the person still uses the PIN they were given (the default 0000) */
-  requirePinChange?: boolean;
-  /** set when the PIN is shorter than the restaurant's rule: the person must choose a new one of this length now */
-  newPinLength?: number;
 }
 
 export interface WsMessage<T = unknown> {
@@ -414,7 +353,277 @@ export interface SystemStatus {
   checkedAt: string;
 }
 
-/** How a KOT number is shown: `12` on the cloud or a PC that works alone, `L3` on a paired standby PC. */
-export function kotLabel(k: { kotNumber: number; kotSeries?: string | null }): string {
-  return `${k.kotSeries ?? ''}${k.kotNumber}`;
+// ─── Inventory (Phase 1 – Part 2) ───────────────────────────────────────────
+
+export type InventoryUnit = 'kg' | 'g' | 'l' | 'ml' | 'piece' | 'pack';
+export type MovementType = 'purchase' | 'usage' | 'adjustment' | 'wastage' | 'return';
+export type NegativeStockPolicy = 'block' | 'warn' | 'allow';
+export type DeductionMode = 'recipe_wise' | 'item_wise';
+export type StockCountStatus = 'draft' | 'counted' | 'approved';
+export type PurchaseStatus = 'ordered' | 'received' | 'partial';
+export type StockDeductionTiming = 'at_kot' | 'at_bill';
+
+export interface InventoryItem {
+  id: UUID;
+  name: string;
+  sku: string | null;
+  category: string | null;
+  purchaseUnit: InventoryUnit;
+  storageUnit: InventoryUnit;
+  recipeUnit: InventoryUnit;
+  /** storage units per 1 purchase unit (e.g. 1000 g per 1 kg) */
+  purchaseToStorage: number;
+  /** recipe units per 1 storage unit (e.g. 1000 g per 1 kg) */
+  storageToRecipe: number;
+  /** reorder threshold, in storage units */
+  minStock: number;
+  lowStockAlert: boolean;
+  negativeStockPolicy: NegativeStockPolicy;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  deviceId: string;
+}
+
+export interface UnitConversion {
+  id: UUID;
+  fromUnit: InventoryUnit;
+  toUnit: InventoryUnit;
+  /** toUnit per 1 fromUnit */
+  factor: number;
+  deviceId: string;
+}
+
+export interface Supplier {
+  id: UUID;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  gstin: string | null;
+  address: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  deviceId: string;
+}
+
+export interface PurchaseItem {
+  id: UUID;
+  purchaseId: UUID;
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  /** quantity in purchase units */
+  quantity: number;
+  unit: InventoryUnit;
+  /** cost per purchase unit, paise */
+  unitCost: Paise;
+  batchNo: string | null;
+  mfgDate: string | null;
+  expiryDate: string | null;
+  deviceId: string;
+}
+
+export interface Purchase {
+  id: UUID;
+  supplierId: UUID | null;
+  purchaseDate: string;
+  invoiceNo: string | null;
+  /** total amount, paise */
+  totalAmount: Paise;
+  status: PurchaseStatus;
+  receivedBy: UUID | null;
+  receivedByName: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deviceId: string;
+  items: PurchaseItem[];
+}
+
+export interface StockBatch {
+  id: UUID;
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  /** quantity in storage units */
+  quantity: number;
+  unit: InventoryUnit;
+  /** cost per storage unit, paise */
+  costPerUnit: Paise;
+  batchNo: string | null;
+  mfgDate: string | null;
+  expiryDate: string | null;
+  receivedDate: string | null;
+  deviceId: string;
+}
+
+export interface StockMovement {
+  id: UUID;
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  type: MovementType;
+  /** quantity in storage units; negative = out */
+  quantity: number;
+  unit: InventoryUnit;
+  reason: string | null;
+  referenceType: string | null;
+  referenceId: string | null;
+  createdBy: UUID;
+  createdByName: string | null;
+  createdAt: string;
+  deviceId: string;
+}
+
+export interface StockCountItem {
+  id: UUID;
+  stockCountId: UUID;
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  /** expected quantity in storage units */
+  expectedQty: number;
+  /** counted quantity in storage units */
+  countedQty: number | null;
+  varianceQty: number | null;
+  deviceId: string;
+}
+
+export interface StockCount {
+  id: UUID;
+  countDate: string;
+  status: StockCountStatus;
+  createdBy: UUID;
+  createdByName: string | null;
+  approvedBy: UUID | null;
+  approvedByName: string | null;
+  approvedAt: string | null;
+  notes: string | null;
+  createdAt: string;
+  deviceId: string;
+  items: StockCountItem[];
+}
+
+export interface Adjustment {
+  id: UUID;
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  /** quantity in storage units; positive = added, negative = removed */
+  quantity: number;
+  unit: InventoryUnit;
+  reason: string | null;
+  type: 'add' | 'reduce';
+  createdBy: UUID;
+  createdByName: string | null;
+  createdAt: string;
+  deviceId: string;
+}
+
+export interface WastageRecord {
+  id: UUID;
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  /** quantity in storage units */
+  quantity: number;
+  unit: InventoryUnit;
+  reason: string | null;
+  /** cost per storage unit, paise */
+  costPerUnit: Paise;
+  /** total cost, paise */
+  totalCost: Paise;
+  createdBy: UUID;
+  createdByName: string | null;
+  createdAt: string;
+  deviceId: string;
+}
+
+export interface RecipeIngredient {
+  id: UUID;
+  recipeId: UUID;
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  /** quantity in recipe units */
+  quantity: number;
+  unit: InventoryUnit;
+  deviceId: string;
+}
+
+export interface Recipe {
+  id: UUID;
+  menuItemId: UUID;
+  menuItemName: string;
+  variantId: UUID | null;
+  variantName: string | null;
+  addonId: UUID | null;
+  addonName: string | null;
+  deductionMode: DeductionMode;
+  yieldQty: number;
+  yieldUnit: InventoryUnit;
+  /** wastage percent, 0-100 */
+  wastagePct: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  deviceId: string;
+  ingredients: RecipeIngredient[];
+}
+
+export interface InventoryDayReportRow {
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  unit: InventoryUnit;
+  openingStock: number;
+  purchases: number;
+  used: number;
+  wasted: number;
+  adjusted: number;
+  closingStock: number;
+  /** expected - counted, storage units */
+  expectedVsCounted: number | null;
+  variancePaise: Paise;
+}
+
+export interface LowStockItem {
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  currentStock: number;
+  unit: InventoryUnit;
+  minStock: number;
+}
+
+// ─── Inventory payloads for domain events ───────────────────────────────────
+
+export interface StockDeductedPayload {
+  inventoryItemId: UUID;
+  quantity: number;
+  unit: InventoryUnit;
+  referenceType: string;
+  referenceId: string;
+  orderId?: UUID;
+  billId?: UUID;
+}
+
+export interface StockLowPayload {
+  inventoryItemId: UUID;
+  inventoryItemName: string;
+  currentStock: number;
+  minStock: number;
+  unit: InventoryUnit;
+}
+
+export interface PurchaseReceivedPayload {
+  purchaseId: UUID;
+  supplierId: UUID | null;
+  totalAmount: Paise;
+}
+
+export interface StockAdjustedPayload {
+  inventoryItemId: UUID;
+  quantity: number;
+  unit: InventoryUnit;
+  reason: string | null;
+}
+
+export interface StockWastedPayload {
+  inventoryItemId: UUID;
+  quantity: number;
+  unit: InventoryUnit;
+  reason: string | null;
 }
