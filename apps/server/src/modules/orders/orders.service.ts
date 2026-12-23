@@ -10,6 +10,7 @@ import { DatabaseService } from '../../database/database.service';
 import { EventsService } from '../events/events.service';
 import { TablesService } from '../tables/tables.service';
 import { BillingConfigService } from '../catalog/billing-config.service';
+import { HoldsService } from '../catalog/holds.service';
 import type { Order, OrderItem, OrderItemAddon, OrderType } from '@restrobill/shared';
 
 // ─── Row types ───────────────────────────────────────────────────────────────
@@ -73,6 +74,7 @@ export class OrdersService {
     private readonly events: EventsService,
     private readonly tables: TablesService,
     private readonly config: BillingConfigService,
+    private readonly holds: HoldsService,
   ) {}
 
   // ─── Place order (idempotent) ─────────────────────────────────────────────
@@ -95,6 +97,7 @@ export class OrdersService {
     const type = this.config.usableOrderType(input.orderType ?? 'dine_in');
     if (type.needsTable && !input.tableId) throw new BadRequestException(`${type.name} orders need a table.`);
     if (!type.needsTable && input.tableId) throw new BadRequestException(`${type.name} orders are not for a table.`);
+    if (input.tableId) this.assertTableTakesOrders(input.tableId);
 
     const orderId = crypto.randomUUID();
     const now = new Date().toISOString();
@@ -253,6 +256,14 @@ export class OrdersService {
       .get(orderId) as OrderRow | undefined;
     if (!row) throw new NotFoundException(`Order ${orderId} not found`);
     return this.mapOrder(row);
+  }
+
+  /** A table that was removed, or that is on hold, takes no new orders. */
+  private assertTableTakesOrders(tableId: string): void {
+    const t = this.db.raw.prepare('SELECT name, is_active FROM restaurant_tables WHERE id = ?').get(tableId) as { name: string; is_active: number } | undefined;
+    if (!t || t.is_active !== 1) throw new ConflictException('That table is not in use any more.');
+    const hold = this.holds.active('table', tableId);
+    if (hold) throw new ConflictException(`${t.name} is on hold${hold.reason ? `: ${hold.reason}` : ''}. No orders are taken until the hold is lifted.`);
   }
 
   listOrders(status?: string, waiterUserId?: string): Order[] {

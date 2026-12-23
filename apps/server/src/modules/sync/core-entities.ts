@@ -34,6 +34,12 @@ export const CORE_ENTITIES: readonly CoreEntity[] = [
     type: 'kot_change_request', table: 'kot_change_requests', merge: 'once', label: 'waiter request to change an order',
     status: { column: 'status', open: 'pending', fill: ['decided_by', 'decided_at', 'decision_note'] },
   },
+  // phase 4: a hold is added once and lifted once; an expense is added once and approved once; a cancelled expense is
+  // a separate record, so nothing is ever edited
+  { type: 'hold', table: 'holds', merge: 'once', label: 'hold on a table or service', status: { column: 'status', open: 'active', fill: ['released_by', 'released_at', 'release_note'] } },
+  { type: 'expense', table: 'expenses', merge: 'once', label: 'expense', status: { column: 'status', open: 'pending', fill: ['decided_by', 'decided_at', 'decision_note'] } },
+  { type: 'expense_void', table: 'expense_voids', merge: 'append', label: 'cancelled expense' },
+  { type: 'expense_recurring', table: 'expense_recurring', merge: 'once', label: 'repeating expense', status: { column: 'status', open: 'active', fill: ['stopped_by', 'stopped_at'] } },
 ];
 
 /** Rows that belong to another record and travel with it (the parent's id is the document's id). */

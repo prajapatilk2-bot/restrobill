@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { tables as tablesApi } from '../../lib/api';
-import { Button, Modal, Badge } from '../../components';
+import type { HoldRules, ReportRules } from '@restrobill/shared';
+import { tables as tablesApi, opsConfigApi } from '../../lib/api';
+import { Button, Modal, Badge, Input } from '../../components';
+import { useCan } from '../../lib/permissions';
 
 export default function TablesPage() {
   const qc = useQueryClient();
@@ -10,10 +12,10 @@ export default function TablesPage() {
   const [creating, setCreating] = useState(false);
   const [bulkCount, setBulkCount] = useState(10);
   const [bulkMode, setBulkMode] = useState(false);
-  const [form, setForm] = useState({ name: '', capacity: 4 });
+  const [form, setForm] = useState({ name: '', capacity: 4, section: '' });
 
   const create = useMutation({
-    mutationFn: () => tablesApi.create(form.name, form.capacity),
+    mutationFn: () => tablesApi.create(form.name, form.capacity, form.section),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['tables'] }); setCreating(false); toast.success('Table created'); },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -58,13 +60,16 @@ export default function TablesPage() {
               <span className="font-semibold text-lg">{t.name}</span>
               <Badge variant={statusColor(t.status) as 'green' | 'red' | 'yellow'}>{t.status}</Badge>
             </div>
-            <div className="text-xs text-gray-500">Capacity: {t.capacity}</div>
+            <div className="text-xs text-gray-500">Capacity: {t.capacity}{t.section ? ` · ${t.section}` : ''}</div>
+            {t.hold && <div className="text-xs text-gray-600">On hold: {t.hold.reason || 'no reason'}</div>}
             {t.status === 'free' && (
               <Button variant="danger" size="sm" onClick={() => del.mutate(t.id)}>Remove</Button>
             )}
           </div>
         ))}
       </div>
+
+      <HoldRulesPanel />
 
       {/* Add single */}
       <Modal open={creating} onClose={() => setCreating(false)} title="Add Table">
@@ -78,6 +83,11 @@ export default function TablesPage() {
             <label className="text-sm font-medium text-gray-700">Capacity</label>
             <input type="number" min={1} className="mt-1 w-full border rounded-lg px-3 py-2 text-sm"
               value={form.capacity} onChange={(e) => setForm((f) => ({ ...f, capacity: parseInt(e.target.value) }))} />
+          </div>
+          <div>
+            <label className="text-sm font-medium text-gray-700">Section (optional)</label>
+            <input className="mt-1 w-full border rounded-lg px-3 py-2 text-sm" aria-label="Section"
+              value={form.section} onChange={(e) => setForm((f) => ({ ...f, section: e.target.value }))} placeholder="e.g. Garden, AC hall, Roof" />
           </div>
           <Button className="w-full" onClick={() => create.mutate()} loading={create.isPending}>Create</Button>
         </div>
@@ -97,6 +107,60 @@ export default function TablesPage() {
           </Button>
         </div>
       </Modal>
+    </div>
+  );
+}
+
+/**
+ * The owner's rules for holding tables and services, and the warning level for the staff report. Everything here is a
+ * setting; the POS follows it at once.
+ */
+function HoldRulesPanel() {
+  const qc = useQueryClient();
+  const can = useCan();
+  const { data } = useQuery({ queryKey: ['ops-config'], queryFn: opsConfigApi.get });
+  const [holds, setHolds] = useState<HoldRules | null>(null);
+  const [reports, setReports] = useState<ReportRules | null>(null);
+  React.useEffect(() => { if (data) { setHolds(data.holds); setReports(data.reports); } }, [data]);
+
+  const saveHolds = useMutation({
+    mutationFn: () => opsConfigApi.save('holds', { ...holds!, reasons: holds!.reasons.map((r) => r.trim()).filter(Boolean) }),
+    onSuccess: () => { toast.success('Saved'); void qc.invalidateQueries({ queryKey: ['ops-config'] }); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  const saveReports = useMutation({
+    mutationFn: () => opsConfigApi.save('reports', reports!),
+    onSuccess: () => { toast.success('Saved'); void qc.invalidateQueries({ queryKey: ['ops-config'] }); },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  if (!holds || !reports || !can('settings.general')) return null;
+  return (
+    <div className="space-y-4">
+      <section className="bg-white border rounded-lg p-4 space-y-3" data-testid="hold-rules">
+        <div>
+          <h2 className="font-semibold">Holding tables and services</h2>
+          <p className="text-xs text-gray-500">A held table (or a service such as takeaway, delivery, Swiggy or Zomato) takes no orders until the hold is lifted.</p>
+        </div>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" data-testid="hold-tables-on" checked={holds.tables} onChange={(e) => setHolds({ ...holds, tables: e.target.checked })} /> Tables may be held</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" data-testid="hold-services-on" checked={holds.services} onChange={(e) => setHolds({ ...holds, services: e.target.checked })} /> Services may be held</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" data-testid="hold-reason-required" checked={holds.reasonRequired} onChange={(e) => setHolds({ ...holds, reasonRequired: e.target.checked })} /> A reason must be given</label>
+        <label className="block text-sm"><span className="text-xs text-gray-500">A hold lifts itself after this many minutes (0 = it stays until somebody lifts it)</span>
+          <Input type="number" min={0} max={1440} className="w-32" data-testid="hold-auto-minutes" value={holds.autoReleaseMinutes} onChange={(e) => setHolds({ ...holds, autoReleaseMinutes: parseInt(e.target.value, 10) || 0 })} /></label>
+        <label className="block text-sm"><span className="text-xs text-gray-500">Quick reasons (one per line)</span>
+          <textarea className="w-full border rounded px-3 py-2 text-sm" rows={4} data-testid="hold-reasons" value={holds.reasons.join('\n')} onChange={(e) => setHolds({ ...holds, reasons: e.target.value.split('\n') })} /></label>
+        <Button size="sm" data-testid="hold-rules-save" loading={saveHolds.isPending} onClick={() => saveHolds.mutate()}>Save hold rules</Button>
+      </section>
+
+      <section className="bg-white border rounded-lg p-4 space-y-3">
+        <div>
+          <h2 className="font-semibold">Reports: when to look closer at a person</h2>
+          <p className="text-xs text-gray-500">On "Discounts, voids and refunds by staff", a person whose discounts, free items, cancelled bills and money given back are this much of their sales is marked "Look at this".</p>
+        </div>
+        <label className="block text-sm"><span className="text-xs text-gray-500">Warning level (% of their sales)</span>
+          <Input type="number" min={0} max={100} className="w-32" data-testid="risk-warn" value={reports.misuseWarnBps / 100} onChange={(e) => setReports({ misuseWarnBps: Math.round((parseFloat(e.target.value) || 0) * 100) })} /></label>
+        <Button size="sm" data-testid="risk-save" loading={saveReports.isPending} onClick={() => saveReports.mutate()}>Save</Button>
+      </section>
     </div>
   );
 }

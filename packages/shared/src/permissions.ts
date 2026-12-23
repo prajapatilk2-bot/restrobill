@@ -42,18 +42,27 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   // ── tables ──
   d('table.free', 'Tables', 'Mark a table free'),
   d('table.manage', 'Tables', 'Add, rename and remove tables'),
-  d('table.hold', 'Tables', 'Hold a table', { ready: false }),
+  d('table.hold', 'Tables', 'Hold a table, or lift the hold'),
+  d('service.hold', 'Tables', 'Put a service on hold (takeaway, delivery, Swiggy, Zomato…)'),
   // ── menu ──
   d('menu.edit', 'Menu', 'Edit the menu (names, availability, categories)'),
   d('price.edit', 'Menu', 'Set and change prices and tax'),
   d('offers.manage', 'Menu', 'Manage offers'),
   d('offers.approve', 'Menu', 'Use an offer that needs a manager'),
   // ── money out ──
-  d('expenses.add', 'Expenses', 'Add an expense', { limits: ['amount'], ready: false }),
-  d('expenses.approve', 'Expenses', 'Approve expenses', { ready: false }),
+  d('expenses.add', 'Expenses', 'Add an expense', { limits: ['amount'] }),
+  d('expenses.approve', 'Expenses', 'Approve or refuse expenses'),
+  d('expenses.manage', 'Expenses', 'Cancel an expense, set up repeating expenses, categories and vendors'),
   // ── reports ──
   d('reports.dashboard', 'Reports', "See today's dashboard"),
   d('reports.cashflow', 'Reports', "See the day's money (cashflow)"),
+  d('reports.sales', 'Reports', 'See sales reports (by day, item, category, kind of order, payment mode)'),
+  d('reports.menu', 'Reports', 'See how each dish is selling (menu performance)'),
+  d('reports.staff', 'Reports', 'See sales by staff and who gave discounts, voids and refunds'),
+  d('reports.gst', 'Reports', 'See the tax and GST reports'),
+  d('reports.expenses', 'Reports', 'See the expense report'),
+  d('reports.nonTax', 'Reports', 'See the bills made with no tax'),
+  d('reports.export', 'Reports', 'Download a report (CSV, Excel, PDF)'),
   d('cash.manage', 'Billing', 'Open and close the day (cash counting)'),
   d('audit.view', 'Reports', 'See the audit log (who changed what)'),
   // ── staff ──
@@ -96,7 +105,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
   {
     id: 'role-manager', name: 'Manager', base: 'cashier', isWaiter: true,
     grants: {
-      ...allBut('roles.manage', 'salary.view', 'salary.approve', 'settings.cloud', 'settings.system', 'bill.nonTax'),
+      ...allBut('roles.manage', 'salary.view', 'salary.approve', 'settings.cloud', 'settings.system', 'bill.nonTax', 'reports.nonTax'),
       'bill.complimentary': { allow: true, maxAmount: 200000 },   // free food up to ₹2000 on one bill
       'bill.refund': { allow: true, maxAmount: 500000 },          // give back up to ₹5000 on one bill
     },
@@ -106,7 +115,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     grants: {
       ...only('admin.open', 'pos.open', 'kitchen.app', 'order.modifyItem', 'order.cancelItem', 'order.complete', 'kot.reprint', 'bill.view',
         'bill.create', 'bill.void', 'bill.reprint', 'payment.record', 'bill.split', 'table.free', 'menu.edit', 'reports.dashboard',
-        'reports.cashflow', 'cash.manage', 'print.queue', 'whatsapp.send', 'expenses.add'),
+        'reports.cashflow', 'cash.manage', 'print.queue', 'whatsapp.send', 'expenses.add', 'table.hold', 'service.hold', 'reports.sales'),
       'bill.discount': { allow: true, maxPercentBps: 2000 },
     },
   },
@@ -189,3 +198,20 @@ export interface ApprovalRequest {
   id: string; action: string; actionLabel: string; summary: string; reason: string; status: 'pending' | 'approved' | 'rejected';
   requestedBy: string; requestedByName: string; createdAt: string; decidedByName: string | null; decidedAt: string | null; note: string | null; usedAt: string | null;
 }
+
+/**
+ * Permissions added after the first release, with the roles that get them by default. When an older shop updates, its
+ * stored roles are topped up with exactly these (once), so a new feature is not locked to everybody but the owner,
+ * and anything the owner switched off earlier is never switched back on.
+ */
+export const LATER_ROLE_KEYS: readonly { id: string; roles: Record<string, Grants> }[] = [
+  { id: 'phase3', roles: { 'role-waiter': only('order.cancelItem') } },
+  {
+    id: 'phase4',
+    roles: {
+      'role-manager': only('table.hold', 'service.hold', 'expenses.add', 'expenses.approve', 'expenses.manage', 'reports.sales', 'reports.menu',
+        'reports.staff', 'reports.gst', 'reports.expenses', 'reports.export'),
+      'role-cashier': only('table.hold', 'service.hold', 'reports.sales'),
+    },
+  },
+];

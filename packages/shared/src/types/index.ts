@@ -92,8 +92,12 @@ export interface RestaurantTable {
   id: UUID;
   name: string;
   capacity: number;
+  /** the part of the restaurant it is in: "Garden", "AC hall", "Roof" ('' = none) */
+  section: string;
   status: TableStatus;
   currentOrderId: UUID | null;
+  /** set while the table is held back: no orders are taken */
+  hold: { id: UUID; reason: string; heldByName: string; heldAt: string; releaseAt: string | null } | null;
   updatedAt: string;
 }
 

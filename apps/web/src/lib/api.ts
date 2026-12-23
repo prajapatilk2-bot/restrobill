@@ -9,6 +9,7 @@ import type {
   WhatsAppQueueItem, PrinterSetup, PrintHealth, PrintJobDoc,
   StaffMember, Salary, SalaryRequest, Grants, RoleInfo, ApprovalRules, AuditEntry, ApprovalRequest,
   BillingConfig, Offer, BillMathResult, BrandingConfig,
+  Hold, OpsConfig, Expense, RecurringExpense, ReportResult, ReportFilters,
 } from '@restrobill/shared';
 
 const BASE = '/api';
@@ -105,11 +106,12 @@ export const settings = {
 
 export const tables = {
   list: () => get<RestaurantTable[]>('/tables'),
-  create: (name: string, capacity: number) => post<RestaurantTable>('/tables', { name, capacity }),
+  sections: () => get<string[]>('/tables/sections'),
+  create: (name: string, capacity: number, section?: string) => post<RestaurantTable>('/tables', { name, capacity, section }),
   bulkCreate: (ts: { name: string; capacity: number }[]) =>
     post<RestaurantTable[]>('/tables/bulk', { tables: ts }),
-  update: (id: string, name: string, capacity: number) =>
-    patch<RestaurantTable>(`/tables/${id}`, { name, capacity }),
+  update: (id: string, name: string, capacity: number, section?: string) =>
+    patch<RestaurantTable>(`/tables/${id}`, { name, capacity, section }),
   delete: (id: string) => del(`/tables/${id}`),
   releaseTable: (tableId: string) => patch(`/orders/table/${tableId}/release`),
 };
@@ -448,13 +450,15 @@ export const refundsApi = {
 
 export interface DayEnd {
   day: string; opening: number;
-  modes: { mode: string; name: string; isCash: boolean; taken: number; givenBack: number; net: number; counted: number | null; difference: number | null }[];
+  modes: { mode: string; name: string; isCash: boolean; taken: number; givenBack: number; spent: number; net: number; counted: number | null; difference: number | null }[];
   bills: { count: number; sales: number; tax: number; discount: number; offers: number; complimentary: number; nonTax: number; voided: number; refunds: number };
+  expenses: { total: number; count: number; waiting: number };
   expectedCash: number; countedCash: number | null; difference: number | null;
   closed: boolean; closedAt: string | null; closedByName: string | null; note: string | null;
 }
 
 export const cashflowApi = {
+  today: () => get<{ day: string }>('/cashflow/today'),
   day: (day: string) => get<DayEnd>(`/cashflow/${day}`),
   setOpening: (day: string, opening: number) => post<DayEnd>(`/cashflow/${day}/opening`, { opening }),
   close: (day: string, counted: Record<string, number>, note?: string) => post<DayEnd>(`/cashflow/${day}/close`, { counted, note }),
@@ -498,3 +502,56 @@ export function rupeesDisplay(paise: number): string {
   const abs = Math.abs(paise);
   return `${neg ? '-' : ''}₹${(abs / 100).toFixed(2)}`;
 }
+
+// ─── Phase 4: holds, expenses, reports ────────────────────────────────────────
+
+export const holdsApi = {
+  active: () => get<Hold[]>('/holds'),
+  history: () => get<Hold[]>('/holds/history'),
+  holdTable: (id: string, reason: string, minutes?: number) => post<Hold>(`/holds/table/${id}`, { reason, minutes }),
+  liftTable: (id: string) => request<Hold>('DELETE', `/holds/table/${id}`, {}),
+  holdService: (id: string, reason: string, minutes?: number) => post<Hold>(`/holds/service/${id}`, { reason, minutes }),
+  liftService: (id: string) => request<Hold>('DELETE', `/holds/service/${id}`, {}),
+};
+
+export const opsConfigApi = {
+  get: () => get<OpsConfig>('/ops-config'),
+  save: <K extends keyof OpsConfig>(part: K, value: OpsConfig[K]) => put<OpsConfig>(`/ops-config/${part}`, value),
+};
+
+export interface NewExpense { categoryId: string; vendorId?: string | null; amount: number; mode: string; note?: string; photo?: string; day?: string }
+
+export const expensesApi = {
+  list: (q: { from?: string; to?: string; status?: string } = {}) =>
+    get<Expense[]>(`/expenses?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString()}`),
+  one: (id: string) => get<Expense>(`/expenses/${id}`),
+  add: (b: NewExpense) => post<Expense>('/expenses', b),
+  decide: (id: string, approve: boolean, note?: string) => post<Expense>(`/expenses/${id}/decide`, { approve, note }),
+  void: (id: string, reason: string) => post<Expense>(`/expenses/${id}/void`, { reason }),
+  recurring: () => get<RecurringExpense[]>('/expenses/recurring'),
+  addRecurring: (b: { categoryId: string; vendorId?: string | null; amount: number; mode: string; note?: string; every: string; startDay?: string }) =>
+    post<RecurringExpense>('/expenses/recurring', b),
+  stopRecurring: (id: string) => post<RecurringExpense>(`/expenses/recurring/${id}/stop`),
+};
+
+function reportQuery(f: Partial<ReportFilters>): string {
+  return new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][]).toString();
+}
+
+export const reportsApi = {
+  kinds: () => get<{ id: string; label: string; hint: string }[]>('/reports/kinds'),
+  run: (kind: string, f: Partial<ReportFilters>) => get<ReportResult>(`/reports/${kind}?${reportQuery(f)}`),
+  /** Downloads a report as a file (the login is sent with the request, so the address itself is no secret). */
+  download: async (kind: string, f: Partial<ReportFilters>, format: 'csv' | 'xlsx' | 'pdf'): Promise<void> => {
+    const res = await fetch(`${BASE}/reports/${kind}/export?${reportQuery({ ...f, format } as Partial<ReportFilters>)}`, { headers: { Authorization: `Bearer ${getToken() ?? ''}` } });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({ message: res.statusText }))) as { message?: string };
+      throw new ApiError(err.message ?? res.statusText, res.status);
+    }
+    const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? `${kind}.${format}`;
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  },
+};

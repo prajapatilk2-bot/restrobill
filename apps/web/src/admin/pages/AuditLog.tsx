@@ -21,6 +21,12 @@ export default function AuditLogPage() {
           <option value="role">Roles and rules</option>
           <option value="price.">Prices</option>
           <option value="approval.">Approvals</option>
+          <option value="expense.">Expenses</option>
+          <option value="table.">Tables and holds</option>
+          <option value="service.">Service holds</option>
+          <option value="report.">Reports downloaded</option>
+          <option value="kot.">Kitchen requests</option>
+          <option value="settings.">Settings</option>
         </select>
       </div>
       {q.isError && <p className="text-red-700">{(q.error as Error).message}</p>}

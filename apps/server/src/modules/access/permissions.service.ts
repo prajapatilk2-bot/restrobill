@@ -1,7 +1,7 @@
 import { ForbiddenException, Injectable, Logger, OnApplicationBootstrap, UnauthorizedException } from '@nestjs/common';
 import * as crypto from 'crypto';
 import {
-  DEFAULT_APPROVER, DEFAULT_SECURITY, LEGACY_ROLE, ORDER_TAKING_KEYS, OWNER_ROLE_ID, PERMISSION_KEYS, ROLE_TEMPLATES,
+  DEFAULT_APPROVER, DEFAULT_SECURITY, LATER_ROLE_KEYS, LEGACY_ROLE, ORDER_TAKING_KEYS, OWNER_ROLE_ID, PERMISSION_KEYS, ROLE_TEMPLATES,
   effectiveGrants, permissionDef, withinLimit,
   type ApprovalMode, type ApprovalRules, type Grants, type SecurityConfig, type UserRole,
 } from '@restrobill/shared';
@@ -67,8 +67,34 @@ export class PermissionsService implements OnApplicationBootstrap {
           .prepare('INSERT OR IGNORE INTO roles(id,name,base,is_system,is_waiter,is_active,grants,updated_at,device_id) VALUES(?,?,?,1,?,1,?,?,?)')
           .run(t.id, t.name, t.base, t.isWaiter ? 1 : 0, JSON.stringify(grants), new Date().toISOString(), this.db.deviceId);
       }
+      this.topUpRoles();
       if (standby) raw.prepare('UPDATE sync_flags SET applying_cloud=0 WHERE id=1').run();
     });
+  }
+
+  /**
+   * An older shop already has its five roles stored. When a later version adds a permission, the roles that should have it
+   * by default are topped up here, ONCE per addition (a marker is kept), so a new feature is not locked to the owner
+   * alone and a permission the owner switched off on purpose is never switched back on.
+   */
+  private topUpRoles(): void {
+    const raw = this.db.raw;
+    const done = new Set(this.config<string[]>('roles.topped_up', []));
+    let changed = false;
+    for (const step of LATER_ROLE_KEYS) {
+      if (done.has(step.id)) continue;
+      for (const [roleId, add] of Object.entries(step.roles)) {
+        const row = raw.prepare('SELECT grants FROM roles WHERE id = ?').get(roleId) as { grants: string } | undefined;
+        if (!row) continue;
+        const have = JSON.parse(row.grants) as Grants;
+        let touched = false;
+        for (const [k, g] of Object.entries(add)) if (!have[k]) { have[k] = g; touched = true; }
+        if (touched) raw.prepare('UPDATE roles SET grants = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(have), new Date().toISOString(), roleId);
+      }
+      done.add(step.id);
+      changed = true;
+    }
+    if (changed) this.setConfig('roles.topped_up', [...done]);
   }
 
   // ─── rules kept as settings ────────────────────────────────────────────────

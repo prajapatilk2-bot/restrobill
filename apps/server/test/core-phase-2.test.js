@@ -23,7 +23,8 @@ const { ALL_MIGRATIONS } = require('../dist/database/migrations/all-migrations')
 
 const describeIf = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 const login = async (node, userId, pin) => node.api('POST', '/api/auth/login', { userId, pin });
-const today = () => new Date().toLocaleDateString('en-CA');
+// the shop's own timezone (the default setting), not the timezone of the computer running the test
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
 /** A data folder as the version before phase 2 left it (migrations up to 008), with one paid bill in it. */
 function previousVersionFolder() {

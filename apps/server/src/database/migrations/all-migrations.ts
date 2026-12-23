@@ -883,4 +883,91 @@ export const ALL_MIGRATIONS: Migration[] = [
       ])}
     `,
   },
+
+  // ── Phase 4: tables and sections, holds, expenses ─────────────────────────────────────────────────────────────────
+  {
+    name: '011_tables_expenses',
+    sql: `
+      -- Sections ("Garden", "AC hall") and a way to remove a table without losing the bills that were made on it.
+      ALTER TABLE restaurant_tables ADD COLUMN section    TEXT    NOT NULL DEFAULT '';
+      ALTER TABLE restaurant_tables ADD COLUMN is_active  INTEGER NOT NULL DEFAULT 1;
+
+      -- Holding a table (no orders taken) or a whole service (takeaway, delivery, Swiggy, Zomato).
+      CREATE TABLE IF NOT EXISTS holds (
+        id           TEXT PRIMARY KEY,
+        kind         TEXT NOT NULL,                 -- 'table' or 'service'
+        target_id    TEXT NOT NULL,
+        target_name  TEXT NOT NULL,
+        reason       TEXT NOT NULL DEFAULT '',
+        held_by      TEXT NOT NULL REFERENCES users(id),
+        held_at      TEXT NOT NULL,
+        release_at   TEXT,                          -- lifts by itself at this time (NULL = when somebody lifts it)
+        status       TEXT NOT NULL DEFAULT 'active', -- active | released
+        released_by  TEXT REFERENCES users(id),
+        released_at  TEXT,
+        release_note TEXT,
+        device_id    TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_holds_target ON holds(kind, target_id, status);
+
+      -- Money spent. A row is never edited and never deleted: a mistake is cancelled with expense_voids.
+      CREATE TABLE IF NOT EXISTS expenses (
+        id            TEXT PRIMARY KEY,
+        day           TEXT NOT NULL,                -- 2026-04-01, in the shop's own time
+        category_id   TEXT NOT NULL,
+        category_name TEXT NOT NULL,
+        vendor_id     TEXT,
+        vendor_name   TEXT,
+        amount        INTEGER NOT NULL CHECK (amount > 0),
+        mode          TEXT NOT NULL,
+        note          TEXT NOT NULL DEFAULT '',
+        photo         TEXT NOT NULL DEFAULT '',
+        status        TEXT NOT NULL DEFAULT 'approved', -- approved | pending | rejected
+        created_by    TEXT NOT NULL REFERENCES users(id),
+        created_at    TEXT NOT NULL,
+        decided_by    TEXT REFERENCES users(id),
+        decided_at    TEXT,
+        decision_note TEXT,
+        recurring_id  TEXT,
+        device_id     TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_expenses_day ON expenses(day);
+
+      CREATE TABLE IF NOT EXISTS expense_voids (
+        id          TEXT PRIMARY KEY,               -- the id of the expense that was cancelled
+        reason      TEXT NOT NULL,
+        voided_by   TEXT NOT NULL REFERENCES users(id),
+        voided_at   TEXT NOT NULL,
+        device_id   TEXT NOT NULL DEFAULT ''
+      );
+
+      -- Rent, salary, gas: an expense that repeats. The expenses it makes have fixed ids, so two machines can never
+      -- make the same one twice.
+      CREATE TABLE IF NOT EXISTS expense_recurring (
+        id            TEXT PRIMARY KEY,
+        category_id   TEXT NOT NULL,
+        category_name TEXT NOT NULL,
+        vendor_id     TEXT,
+        vendor_name   TEXT,
+        amount        INTEGER NOT NULL CHECK (amount > 0),
+        mode          TEXT NOT NULL,
+        note          TEXT NOT NULL DEFAULT '',
+        every         TEXT NOT NULL,                -- daily | weekly | monthly
+        start_day     TEXT NOT NULL,
+        status        TEXT NOT NULL DEFAULT 'active', -- active | stopped
+        created_by    TEXT NOT NULL REFERENCES users(id),
+        created_at    TEXT NOT NULL,
+        stopped_by    TEXT REFERENCES users(id),
+        stopped_at    TEXT,
+        device_id     TEXT NOT NULL DEFAULT ''
+      );
+
+      ${coreTriggers([
+        { table: 'holds', entity: 'hold' },
+        { table: 'expenses', entity: 'expense' },
+        { table: 'expense_voids', entity: 'expense_void' },
+        { table: 'expense_recurring', entity: 'expense_recurring' },
+      ])}
+    `,
+  },
 ];

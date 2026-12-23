@@ -2,9 +2,12 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { DatabaseService } from '../../database/database.service';
 import { AuditService } from '../access/audit.service';
 import { BillingConfigService } from './billing-config.service';
+import { ExpensesService } from './expenses.service';
+import { SettingsService } from '../settings/settings.service';
+import { dayRange } from '../../util/shop-time';
 import type { JwtPayload } from '../auth/auth.service';
 
-export interface ModeTotal { mode: string; name: string; isCash: boolean; taken: number; givenBack: number; net: number; counted: number | null; difference: number | null }
+export interface ModeTotal { mode: string; name: string; isCash: boolean; taken: number; givenBack: number; /** spent on expenses with this mode */ spent: number; net: number; counted: number | null; difference: number | null }
 
 export interface DayEnd {
   day: string;
@@ -13,6 +16,8 @@ export interface DayEnd {
   modes: ModeTotal[];
   /** bills, so the owner can see the day at a glance */
   bills: { count: number; sales: number; tax: number; discount: number; offers: number; complimentary: number; nonTax: number; voided: number; refunds: number };
+  /** money spent today on expenses (approved, not cancelled), and how many are still waiting to be approved */
+  expenses: { total: number; count: number; waiting: number };
   expectedCash: number;
   countedCash: number | null;
   difference: number | null;
@@ -31,6 +36,8 @@ export class CashflowService {
     private readonly db: DatabaseService,
     private readonly config: BillingConfigService,
     private readonly audit: AuditService,
+    private readonly expenses: ExpensesService,
+    private readonly settings: SettingsService,
   ) {}
 
   private check(day: string): string {
@@ -38,12 +45,13 @@ export class CashflowService {
     return day;
   }
 
-  /** A day runs from midnight to midnight in the restaurant's own time, as the bills are stored. */
+  /** A day runs from midnight to midnight in the SHOP's own timezone (not the server's). */
   private range(day: string): [string, string] {
-    const start = new Date(`${day}T00:00:00`);
-    const end = new Date(start.getTime() + 86400_000);
-    return [start.toISOString(), end.toISOString()];
+    return dayRange(day, this.settings.get().timezone);
   }
+
+  /** Which day "today" is, in the shop's timezone. */
+  today(): string { return this.expenses.today(); }
 
   day(day: string): DayEnd {
     this.check(day);
@@ -60,15 +68,28 @@ export class CashflowService {
       .prepare('SELECT mode m, COALESCE(SUM(amount),0) total FROM refunds WHERE created_at >= ? AND created_at < ? GROUP BY mode')
       .all(from, to) as { m: string; total: number }[];
 
+    // repeating expenses that have fallen due are made first, so the day's money includes them
+    this.expenses.makeDue();
+    const spentBy = this.expenses.paidOutByMode(day);
+
     const modes: ModeTotal[] = this.config.all().paymentModes.map((m) => {
       const t = taken.find((x) => x.m === m.id)?.total ?? 0;
       const g = back.find((x) => x.m === m.id)?.total ?? 0;
+      const sp = spentBy[m.id] ?? 0;
       const c = counted[m.id] ?? null;
-      const net = t - g;
-      return { mode: m.id, name: m.name, isCash: m.isCash, taken: t, givenBack: g, net, counted: c, difference: c === null ? null : c - (m.isCash ? net + (row?.opening ?? 0) : net) };
+      const net = t - g - sp;
+      return { mode: m.id, name: m.name, isCash: m.isCash, taken: t, givenBack: g, spent: sp, net, counted: c, difference: c === null ? null : c - (m.isCash ? net + (row?.opening ?? 0) : net) };
     });
     // a mode that was removed from the list but still has money today is still shown
-    for (const t of taken) if (!modes.some((m) => m.mode === t.m)) modes.push({ mode: t.m, name: t.m, isCash: t.m === 'cash', taken: t.total, givenBack: 0, net: t.total, counted: null, difference: null });
+    for (const t of taken) if (!modes.some((m) => m.mode === t.m)) modes.push({ mode: t.m, name: t.m, isCash: t.m === 'cash', taken: t.total, givenBack: 0, spent: spentBy[t.m] ?? 0, net: t.total - (spentBy[t.m] ?? 0), counted: null, difference: null });
+    for (const [m, v] of Object.entries(spentBy)) if (!modes.some((x) => x.mode === m)) modes.push({ mode: m, name: m, isCash: m === 'cash', taken: 0, givenBack: 0, spent: v, net: -v, counted: null, difference: null });
+
+    const ex = this.db.raw
+      .prepare(`SELECT COALESCE(SUM(CASE WHEN e.status='approved' AND v.id IS NULL THEN e.amount ELSE 0 END),0) total,
+                       COALESCE(SUM(CASE WHEN e.status='approved' AND v.id IS NULL THEN 1 ELSE 0 END),0) count,
+                       COALESCE(SUM(CASE WHEN e.status='pending' AND v.id IS NULL THEN 1 ELSE 0 END),0) waiting
+                  FROM expenses e LEFT JOIN expense_voids v ON v.id = e.id WHERE e.day = ?`)
+      .get(day) as { total: number; count: number; waiting: number };
 
     const b = this.db.raw
       .prepare(`SELECT COUNT(*) count, COALESCE(SUM(grand_total),0) sales,
@@ -90,7 +111,7 @@ export class CashflowService {
       : null;
 
     return {
-      day, opening, modes, bills: { ...b, voided, refunds },
+      day, opening, modes, bills: { ...b, voided, refunds }, expenses: ex,
       expectedCash, countedCash, difference: countedCash === null ? null : countedCash - expectedCash,
       closed: !!row?.closed_at, closedAt: row?.closed_at ?? null, closedByName, note: row?.note ?? null,
     };

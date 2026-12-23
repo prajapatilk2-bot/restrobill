@@ -255,7 +255,8 @@ test("the day's money shows cash in, money given back, and the difference when t
   const cash = page.getByTestId('cash-mode-cash');
   await expect(cash).toContainText('Cash');
   // something was taken in cash today and some of it went back
-  await expect(cash).not.toContainText('—', { useInnerText: true });
+  // the "given back" column (the third) has an amount in it, not a dash
+  await expect(cash.locator('td').nth(2)).not.toHaveText('—');
 
   await page.getByTestId('opening-input').fill('1000');
   await page.getByTestId('opening-save').click();
