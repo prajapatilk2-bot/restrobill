@@ -40,11 +40,29 @@ export const CORE_ENTITIES: readonly CoreEntity[] = [
   { type: 'expense', table: 'expenses', merge: 'once', label: 'expense', status: { column: 'status', open: 'pending', fill: ['decided_by', 'decided_at', 'decision_note'] } },
   { type: 'expense_void', table: 'expense_voids', merge: 'append', label: 'cancelled expense' },
   { type: 'expense_recurring', table: 'expense_recurring', merge: 'once', label: 'repeating expense', status: { column: 'status', open: 'active', fill: ['stopped_by', 'stopped_at'] } },
+  // phase 5: inventory (stock movements are handed back exactly once; each is only ever added)
+  { type: 'inventory_item', table: 'inventory_items', merge: 'edit', label: 'stock item' },
+  { type: 'unit_conversion', table: 'unit_conversions', merge: 'edit', label: 'unit conversion' },
+  { type: 'supplier', table: 'suppliers', merge: 'edit', label: 'supplier' },
+  { type: 'purchase', table: 'purchases', merge: 'append', label: 'purchase' },
+  { type: 'purchase_item', table: 'purchase_items', merge: 'append', label: 'purchase line' },
+  { type: 'stock_batch', table: 'stock_batches', merge: 'append', label: 'stock batch' },
+  { type: 'stock_movement', table: 'stock_movements', merge: 'append', label: 'stock movement' },
+  { type: 'stock_count', table: 'stock_counts', merge: 'append', label: 'stock count' },
+  { type: 'stock_count_item', table: 'stock_count_items', merge: 'append', label: 'stock count line' },
+  { type: 'adjustment', table: 'adjustments', merge: 'append', label: 'stock adjustment' },
+  { type: 'wastage_record', table: 'wastage_records', merge: 'append', label: 'wastage record' },
+  { type: 'recipe', table: 'recipes', merge: 'edit', label: 'recipe' },
+  { type: 'recipe_ingredient', table: 'recipe_ingredients', merge: 'append', label: 'recipe ingredient' },
+  { type: 'stock_reservation', table: 'stock_reservations', merge: 'append', label: 'stock reservation' },
 ];
 
 /** Rows that belong to another record and travel with it (the parent's id is the document's id). */
 export const CORE_CHILDREN: Record<string, { table: string; parent: string }[]> = {
   refund: [{ table: 'refund_items', parent: 'refund_id' }],
+  purchase: [{ table: 'purchase_items', parent: 'purchase_id' }],
+  stock_count: [{ table: 'stock_count_items', parent: 'stock_count_id' }],
+  recipe: [{ table: 'recipe_ingredients', parent: 'recipe_id' }],
 };
 
 export const coreEntity = (type: string): CoreEntity | undefined => CORE_ENTITIES.find((e) => e.type === type);

@@ -66,6 +66,21 @@ const BASE_SPECS: Record<SyncEntityType, EntitySpec> = {
     idColumn: 'id',
     nested: [{ key: 'audit', table: 'payment_audit', fk: 'payment_id' }],
   },
+  // inventory
+  inventory_item: { table: 'inventory_items', idColumn: 'id' },
+  unit_conversion: { table: 'unit_conversions', idColumn: 'id' },
+  supplier: { table: 'suppliers', idColumn: 'id' },
+  purchase: { table: 'purchases', idColumn: 'id' },
+  purchase_item: { table: 'purchase_items', idColumn: 'id' },
+  stock_batch: { table: 'stock_batches', idColumn: 'id' },
+  stock_movement: { table: 'stock_movements', idColumn: 'id' },
+  stock_count: { table: 'stock_counts', idColumn: 'id' },
+  stock_count_item: { table: 'stock_count_items', idColumn: 'id' },
+  adjustment: { table: 'adjustments', idColumn: 'id' },
+  wastage_record: { table: 'wastage_records', idColumn: 'id' },
+  recipe: { table: 'recipes', idColumn: 'id' },
+  recipe_ingredient: { table: 'recipe_ingredients', idColumn: 'id' },
+  stock_reservation: { table: 'stock_reservations', idColumn: 'id' },
 };
 
 export const ENTITY_SPECS: Record<string, EntitySpec> = {

@@ -21,13 +21,21 @@ export type DomainEventName =
   | 'bill.created'
   | 'bill.finalized'
   | 'bill.voided'
+  | 'bill.refunded'
   | 'payment.created'
   | 'payment.confirmed'
   | 'table.status_changed'
   | 'menu.item_updated'
   | 'whatsapp.send_requested'
   | 'whatsapp.sent'
-  | 'whatsapp.failed';
+  | 'whatsapp.failed'
+  // Inventory
+  | 'inventory.item.created'
+  | 'purchase.received'
+  | 'stock.low'
+  | 'stock.deducted'
+  | 'stock.wasted'
+  | 'stock.adjusted';
 
 // ─── Typed payloads ───────────────────────────────────────────────────────────
 
@@ -68,6 +76,12 @@ export interface BillFinalizedPayload {
   orderId: UUID | null;
   tableId: UUID | null;
   grandTotal: number;
+}
+
+export interface BillRefundedPayload {
+  billId: UUID;
+  orderId: UUID | null;
+  amount: number;
 }
 
 export interface PaymentConfirmedPayload {

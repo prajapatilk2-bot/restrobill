@@ -53,6 +53,12 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   d('expenses.add', 'Expenses', 'Add an expense', { limits: ['amount'] }),
   d('expenses.approve', 'Expenses', 'Approve or refuse expenses'),
   d('expenses.manage', 'Expenses', 'Cancel an expense, set up repeating expenses, categories and vendors'),
+  // ── inventory ──
+  d('inventory.view', 'Inventory', 'See stock, purchases and the day-end inventory report'),
+  d('inventory.edit', 'Inventory', 'Add and edit stock items, suppliers and recipes'),
+  d('inventory.purchase', 'Inventory', 'Receive purchases and adjust stock on goods in'),
+  d('inventory.adjust', 'Inventory', 'Record wastage, counts and manual stock adjustments'),
+  d('inventory.report', 'Inventory', 'See the day-end inventory report and low-stock alerts'),
   // ── reports ──
   d('reports.dashboard', 'Reports', "See today's dashboard"),
   d('reports.cashflow', 'Reports', "See the day's money (cashflow)"),
@@ -117,6 +123,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
         'bill.create', 'bill.void', 'bill.reprint', 'payment.record', 'bill.split', 'table.free', 'menu.edit', 'reports.dashboard',
         'reports.cashflow', 'cash.manage', 'print.queue', 'whatsapp.send', 'expenses.add', 'table.hold', 'service.hold', 'reports.sales'),
       'bill.discount': { allow: true, maxPercentBps: 2000 },
+      'inventory.view': { allow: true },
     },
   },
   // A waiter may take an item off an order; whether they may do it once the KITCHEN has it is the owner's rule in
@@ -212,6 +219,13 @@ export const LATER_ROLE_KEYS: readonly { id: string; roles: Record<string, Grant
       'role-manager': only('table.hold', 'service.hold', 'expenses.add', 'expenses.approve', 'expenses.manage', 'reports.sales', 'reports.menu',
         'reports.staff', 'reports.gst', 'reports.expenses', 'reports.export'),
       'role-cashier': only('table.hold', 'service.hold', 'reports.sales'),
+    },
+  },
+  {
+    id: 'phase5',
+    roles: {
+      'role-manager': only('inventory.view', 'inventory.edit', 'inventory.purchase', 'inventory.adjust', 'inventory.report'),
+      'role-cashier': only('inventory.view'),
     },
   },
 ];

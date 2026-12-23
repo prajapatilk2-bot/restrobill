@@ -74,7 +74,7 @@ test('a bill for the A4 browser printer opens as a clean A4 page with the items 
   await page.getByTestId('create-bill-submit').click();
   await expect(page.getByText('Bill created').last()).toBeVisible();
   await page.getByTestId('tab-billing').click();
-  await page.getByRole('button', { name: /Print/ }).click();
+  await page.getByRole('button', { name: /🖨️ Print/ }).click();
   await expect(page.getByText('Print queued')).toBeVisible();
 
   await page.locator('nav').getByRole('link', { name: /Print Queue/ }).click();

@@ -70,6 +70,21 @@ const BASE_BUILDERS: Record<SyncEntityType, (db: Db, id: string) => Doc | null> 
     if (!row) return null;
     return { ...row, audit: many(db, 'SELECT * FROM payment_audit WHERE payment_id = ? ORDER BY created_at, id', id) };
   },
+  // inventory: plain SELECT * builders (each table is captured and rebuilt on its own)
+  inventory_item: (db, id) => one(db, 'SELECT * FROM inventory_items WHERE id = ?', id) ?? null,
+  unit_conversion: (db, id) => one(db, 'SELECT * FROM unit_conversions WHERE id = ?', id) ?? null,
+  supplier: (db, id) => one(db, 'SELECT * FROM suppliers WHERE id = ?', id) ?? null,
+  purchase: (db, id) => one(db, 'SELECT * FROM purchases WHERE id = ?', id) ?? null,
+  purchase_item: (db, id) => one(db, 'SELECT * FROM purchase_items WHERE id = ?', id) ?? null,
+  stock_batch: (db, id) => one(db, 'SELECT * FROM stock_batches WHERE id = ?', id) ?? null,
+  stock_movement: (db, id) => one(db, 'SELECT * FROM stock_movements WHERE id = ?', id) ?? null,
+  stock_count: (db, id) => one(db, 'SELECT * FROM stock_counts WHERE id = ?', id) ?? null,
+  stock_count_item: (db, id) => one(db, 'SELECT * FROM stock_count_items WHERE id = ?', id) ?? null,
+  adjustment: (db, id) => one(db, 'SELECT * FROM adjustments WHERE id = ?', id) ?? null,
+  wastage_record: (db, id) => one(db, 'SELECT * FROM wastage_records WHERE id = ?', id) ?? null,
+  recipe: (db, id) => one(db, 'SELECT * FROM recipes WHERE id = ?', id) ?? null,
+  recipe_ingredient: (db, id) => one(db, 'SELECT * FROM recipe_ingredients WHERE id = ?', id) ?? null,
+  stock_reservation: (db, id) => one(db, 'SELECT * FROM stock_reservations WHERE id = ?', id) ?? null,
 };
 
 export const DOC_BUILDERS: Record<string, (db: Db, id: string) => Doc | null> = {
