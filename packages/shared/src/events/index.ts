@@ -35,7 +35,10 @@ export type DomainEventName =
   | 'stock.low'
   | 'stock.deducted'
   | 'stock.wasted'
-  | 'stock.adjusted';
+  | 'stock.adjusted'
+  // Aggregator channels
+  | 'aggregator.order_received'
+  | 'aggregator.order_accepted';
 
 // ─── Typed payloads ───────────────────────────────────────────────────────────
 

@@ -1391,4 +1391,65 @@ export const ALL_MIGRATIONS: Migration[] = [
       ALTER TABLE whatsapp_queue ADD COLUMN message TEXT;
     `,
   },
+
+  // ── Phase 7: Swiggy & Zomato aggregator channels ─────────────────────────
+  {
+    name: '016_swiggy_zomato',
+    sql: `
+      -- Aggregator channels: Swiggy, Zomato config per restaurant
+      CREATE TABLE IF NOT EXISTS aggregator_channels (
+        id               TEXT PRIMARY KEY,
+        channel          TEXT NOT NULL CHECK (channel IN ('swiggy','zomato')),
+        name             TEXT NOT NULL,
+        api_key          TEXT NOT NULL DEFAULT '',
+        api_secret       TEXT NOT NULL DEFAULT '',
+        webhook_url      TEXT NOT NULL DEFAULT '',
+        is_active        INTEGER NOT NULL DEFAULT 1,
+        direct_to_kitchen INTEGER NOT NULL DEFAULT 0,
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_aggregator_channels_channel ON aggregator_channels(channel);
+      CREATE INDEX IF NOT EXISTS idx_aggregator_channels_active ON aggregator_channels(is_active);
+
+      -- Aggregator orders: orders received from Swiggy / Zomato
+      CREATE TABLE IF NOT EXISTS aggregator_orders (
+        id               TEXT PRIMARY KEY,
+        channel_order_id TEXT NOT NULL,
+        channel          TEXT NOT NULL CHECK (channel IN ('swiggy','zomato')),
+        customer_name    TEXT NOT NULL DEFAULT '',
+        customer_mobile  TEXT NOT NULL DEFAULT '',
+        delivery_address TEXT NOT NULL DEFAULT '',
+        delivery_person  TEXT NOT NULL DEFAULT '',
+        pickup_destination TEXT NOT NULL DEFAULT '',
+        source           TEXT NOT NULL DEFAULT 'aggregator',
+        status           TEXT NOT NULL DEFAULT 'received' CHECK (status IN ('received','accepted','preparing','ready','out_for_delivery','delivered','cancelled')),
+        assigned_kitchen_section TEXT NOT NULL DEFAULT '',
+        total_amount     INTEGER NOT NULL DEFAULT 0,
+        channel_order_data TEXT NOT NULL DEFAULT '{}',  -- raw JSON from channel webhook
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_aggregator_orders_channel_order ON aggregator_orders(channel, channel_order_id);
+      CREATE INDEX IF NOT EXISTS idx_aggregator_orders_channel ON aggregator_orders(channel);
+      CREATE INDEX IF NOT EXISTS idx_aggregator_orders_status ON aggregator_orders(status);
+
+      -- Integration events: webhook events received from aggregator channels
+      CREATE TABLE IF NOT EXISTS integration_events (
+        id               TEXT PRIMARY KEY,
+        channel          TEXT NOT NULL CHECK (channel IN ('swiggy','zomato')),
+        event_type       TEXT NOT NULL,  -- order_received, order_acknowledged, order_cancelled, order_status_updated
+        channel_order_id TEXT NOT NULL,
+        payload          TEXT NOT NULL DEFAULT '{}',  -- raw JSON from webhook
+        processed        INTEGER NOT NULL DEFAULT 0,
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_integration_events_channel ON integration_events(channel);
+      CREATE INDEX IF NOT EXISTS idx_integration_events_processed ON integration_events(processed);
+      CREATE INDEX IF NOT EXISTS idx_integration_events_channel_order ON integration_events(channel, channel_order_id);
+    `,
+  },
 ];

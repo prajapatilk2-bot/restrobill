@@ -39,7 +39,11 @@ export type SyncEntityType =
   | 'overtime'
   | 'leave_type'
   | 'manual_attendance'
-  | 'attendance_alert';
+  | 'attendance_alert'
+  // Aggregator channels
+  | 'aggregator_channel'
+  | 'aggregator_order'
+  | 'integration_event';
 
 export const SYNC_ENTITY_TYPES: readonly SyncEntityType[] = [
   'settings', 'user', 'table', 'menu_category', 'menu_item', 'order', 'kot', 'bill', 'payment',
@@ -47,6 +51,7 @@ export const SYNC_ENTITY_TYPES: readonly SyncEntityType[] = [
   'stock_movement', 'stock_count', 'stock_count_item', 'adjustment', 'wastage_record', 'recipe',
   'recipe_ingredient', 'stock_reservation',
   'shift_template', 'shift_assignment', 'location', 'qr_code', 'punch', 'overtime', 'leave_type', 'manual_attendance', 'attendance_alert',
+  'aggregator_channel', 'aggregator_order', 'integration_event',
 ];
 
 /** One changed entity. `doc` is the full current row(s); null for deletes. */

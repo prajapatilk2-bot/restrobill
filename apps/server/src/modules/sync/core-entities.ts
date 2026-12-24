@@ -65,6 +65,10 @@ export const CORE_ENTITIES: readonly CoreEntity[] = [
   { type: 'leave_type', table: 'leave_types', merge: 'edit', label: 'leave type' },
   { type: 'manual_attendance', table: 'manual_attendance', merge: 'append', label: 'manual attendance' },
   { type: 'attendance_alert', table: 'attendance_alerts', merge: 'append', label: 'attendance alert' },
+  // phase 7: aggregator channels (Swiggy / Zomato)
+  { type: 'aggregator_channel', table: 'aggregator_channels', merge: 'edit', label: 'aggregator channel' },
+  { type: 'aggregator_order', table: 'aggregator_orders', merge: 'append', label: 'aggregator order' },
+  { type: 'integration_event', table: 'integration_events', merge: 'append', label: 'integration event' },
 ];
 
 /** Rows that belong to another record and travel with it (the parent's id is the document's id). */

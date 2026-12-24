@@ -94,6 +94,9 @@ const BASE_BUILDERS: Record<SyncEntityType, (db: Db, id: string) => Doc | null> 
   leave_type: (db, id) => one(db, 'SELECT * FROM leave_types WHERE id = ?', id) ?? null,
   manual_attendance: (db, id) => one(db, 'SELECT * FROM manual_attendance WHERE id = ?', id) ?? null,
   attendance_alert: (db, id) => one(db, 'SELECT * FROM attendance_alerts WHERE id = ?', id) ?? null,
+  aggregator_channel: (db, id) => one(db, 'SELECT * FROM aggregator_channels WHERE id = ?', id) ?? null,
+  aggregator_order: (db, id) => one(db, 'SELECT * FROM aggregator_orders WHERE id = ?', id) ?? null,
+  integration_event: (db, id) => one(db, 'SELECT * FROM integration_events WHERE id = ?', id) ?? null,
 };
 
 export const DOC_BUILDERS: Record<string, (db: Db, id: string) => Doc | null> = {
@@ -126,6 +129,9 @@ const BACKFILL_SOURCES: { entity: SyncEntityType; table: string; idExpr: string 
   { entity: 'leave_type', table: 'leave_types', idExpr: 'id' },
   { entity: 'manual_attendance', table: 'manual_attendance', idExpr: 'id' },
   { entity: 'attendance_alert', table: 'attendance_alerts', idExpr: 'id' },
+  { entity: 'aggregator_channel', table: 'aggregator_channels', idExpr: 'id' },
+  { entity: 'aggregator_order', table: 'aggregator_orders', idExpr: 'id' },
+  { entity: 'integration_event', table: 'integration_events', idExpr: 'id' },
 ];
 
 /** Enqueues every existing entity. Caller runs this inside a transaction. */
