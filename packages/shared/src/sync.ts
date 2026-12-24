@@ -29,13 +29,24 @@ export type SyncEntityType =
   | 'wastage_record'
   | 'recipe'
   | 'recipe_ingredient'
-  | 'stock_reservation';
+  | 'stock_reservation'
+  // Shift/attendance
+  | 'shift_template'
+  | 'shift_assignment'
+  | 'location'
+  | 'qr_code'
+  | 'punch'
+  | 'overtime'
+  | 'leave_type'
+  | 'manual_attendance'
+  | 'attendance_alert';
 
 export const SYNC_ENTITY_TYPES: readonly SyncEntityType[] = [
   'settings', 'user', 'table', 'menu_category', 'menu_item', 'order', 'kot', 'bill', 'payment',
   'inventory_item', 'unit_conversion', 'supplier', 'purchase', 'purchase_item', 'stock_batch',
   'stock_movement', 'stock_count', 'stock_count_item', 'adjustment', 'wastage_record', 'recipe',
   'recipe_ingredient', 'stock_reservation',
+  'shift_template', 'shift_assignment', 'location', 'qr_code', 'punch', 'overtime', 'leave_type', 'manual_attendance', 'attendance_alert',
 ];
 
 /** One changed entity. `doc` is the full current row(s); null for deletes. */

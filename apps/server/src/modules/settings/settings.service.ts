@@ -22,6 +22,10 @@ interface SettingsRow {
   printer_width: number;
   printer_name: string;
   updated_at: string;
+  attendance_accuracy_meters: number;
+  attendance_gps_required: number;
+  overtime_approval_required: number;
+  whatsapp_on_shift_change: number;
 }
 
 const COL_MAP: Record<keyof Omit<RestaurantSettings, 'deviceId' | 'currency'>, string> = {
@@ -42,6 +46,10 @@ const COL_MAP: Record<keyof Omit<RestaurantSettings, 'deviceId' | 'currency'>, s
   printerPort: 'printer_port',
   printerWidth: 'printer_width',
   printerName: 'printer_name',
+  attendanceAccuracyMeters: 'attendance_accuracy_meters',
+  attendanceGpsRequired: 'attendance_gps_required',
+  overtimeApprovalRequired: 'overtime_approval_required',
+  whatsappOnShiftChange: 'whatsapp_on_shift_change',
 };
 
 @Injectable()
@@ -117,6 +125,10 @@ export class SettingsService implements OnApplicationBootstrap {
       printerWidth: row.printer_width,
       printerName: row.printer_name ?? '',
       deviceId: this.db.deviceId,
+      attendanceAccuracyMeters: row.attendance_accuracy_meters ?? 100,
+      attendanceGpsRequired: (row.attendance_gps_required ?? 1) === 1,
+      overtimeApprovalRequired: (row.overtime_approval_required ?? 1) === 1,
+      whatsappOnShiftChange: (row.whatsapp_on_shift_change ?? 0) === 1,
     };
   }
 }

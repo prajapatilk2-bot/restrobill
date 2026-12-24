@@ -103,6 +103,26 @@ export class WhatsappService implements OnModuleInit {
     setImmediate(() => this.processQueue());
   }
 
+  /** Queue a free-text WhatsApp message (e.g. shift change) without a bill. Idempotent by mobile+message. */
+  queueText(mobile: string, message: string): void {
+    const existing = this.db.raw
+      .prepare<[string, string], { status: string }>(
+        "SELECT status FROM whatsapp_queue WHERE bill_id IS NULL AND mobile=? AND message=? AND status IN ('queued','sent')",
+      )
+      .get(mobile, message) as { status: string } | undefined;
+    if (existing) return;
+
+    const id = crypto.randomUUID();
+    this.db.raw
+      .prepare(
+        `INSERT INTO whatsapp_queue(id,bill_id,mobile,type,message,status,attempts,created_at,device_id,agent_state)
+         VALUES(?,NULL,?,'bill',?,'queued',0,?,?,?)`,
+      )
+      .run(id, mobile, message, new Date().toISOString(), this.db.deviceId, isCloud() ? 'waiting' : '');
+
+    setImmediate(() => this.processQueue());
+  }
+
   private onBillFinalized(event: DomainEvent<BillFinalizedPayload>): void {
     const { billId } = event.payload;
     try {

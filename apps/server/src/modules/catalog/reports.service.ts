@@ -150,6 +150,7 @@ export class ReportsService {
       case 'cashflow': return this.cashflow(f);
       case 'expenses': return this.expensesReport(f);
       case 'non-tax-bills': return this.nonTax(f);
+      case 'staff-monthly': return this.staffMonthly(f);
       default: throw new BadRequestException('There is no such report.');
     }
   }
@@ -441,5 +442,47 @@ export class ReportsService {
     return this.base('non-tax-bills', f, [col('day', 'Day'), col('bill', 'Bill'), col('staff', 'Made by'), col('table', 'Table'), col('total', 'Bill total', 'money', true)], rows, [
       ReportsService.COUNTED, 'These bills carry no tax, so they are not in the GST report.',
     ]);
+  }
+
+  private staffMonthly(f: ReportFilters): ReportResult {
+    const tz = this.tz();
+    const start = dayStart(f.from, tz);
+    const end = dayStart(daysBetween(f.to, '9999-12-31', 2)[1], tz);
+    const source = f.source === 'shop-pc' ? " AND p.bill_number LIKE 'INV-L-%'" : f.source === 'main' ? " AND p.bill_number NOT LIKE 'INV-L-%'" : '';
+    // staff members
+    const staff = this.db.raw.prepare('SELECT id, name FROM users WHERE is_active = 1 ORDER BY name').all() as { id: string; name: string }[];
+    const rows: ReportResult['rows'] = [];
+    for (const s of staff) {
+      // punches in period
+      const punches = this.db.raw.prepare<[string, string, string], { type: string; created_at: string }>(
+        `SELECT type, created_at FROM punches WHERE staff_id = ? AND created_at >= ? AND created_at < ? ORDER BY created_at`
+      ).all(s.id, start, end) as { type: string; created_at: string }[];
+      const checkIns = punches.filter((p) => p.type === 'check_in').length;
+      const checkOuts = punches.filter((p) => p.type === 'check_out').length;
+      // overtime approved
+      const ot = this.db.raw.prepare<[string, string, string], { hours: number }>(
+        `SELECT COALESCE(SUM(hours),0) hours FROM overtime WHERE staff_id = ? AND status = 'approved' AND start_time >= ? AND end_time < ?`
+      ).get(s.id, start, end) as { hours: number };
+      // manual attendance by type
+      const ma = this.db.raw.prepare<[string, string, string], { type: string; n: number }>(
+        `SELECT type, COUNT(*) n FROM manual_attendance WHERE staff_id = ? AND date >= ? AND date <= ? GROUP BY type`
+      ).all(s.id, f.from, f.to) as { type: string; n: number }[];
+      const present = ma.find((x) => x.type === 'present')?.n ?? 0;
+      const halfDay = ma.find((x) => x.type === 'half_day')?.n ?? 0;
+      const absent = ma.find((x) => x.type === 'absent')?.n ?? 0;
+      const leave = ma.find((x) => x.type === 'leave')?.n ?? 0;
+      rows.push({
+        staff: s.name, days: checkIns, checkOuts, overtimeHours: ot.hours,
+        present, halfDay, absent, leave,
+        workingDays: present + halfDay + absent + leave,
+      });
+    }
+    rows.sort((a, b) => (b.workingDays as number) - (a.workingDays as number) || (a.staff as string).localeCompare(b.staff as string));
+    return this.base('staff-monthly', f, [
+      col('staff', 'Staff'), col('days', 'Shifts', 'int', true), col('checkOuts', 'Check-outs', 'int', true),
+      col('overtimeHours', 'Overtime (h)', 'int', true), col('present', 'Present', 'int', true),
+      col('halfDay', 'Half day', 'int', true), col('absent', 'Absent', 'int', true), col('leave', 'Leave', 'int', true),
+      col('workingDays', 'Working days', 'int', true),
+    ], rows, ['Shifts = check-in punches in the period. Overtime hours are approved overtime only.']);
   }
 }
