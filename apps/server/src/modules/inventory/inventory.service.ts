@@ -9,7 +9,7 @@ import type {
   RecipeIngredient, InventoryDayReportRow, LowStockItem,
   MovementType, NegativeStockPolicy, DeductionMode, StockDeductionTiming,
   StockDeductedPayload, StockLowPayload, PurchaseReceivedPayload,
-  StockAdjustedPayload, StockWastedPayload,
+  StockAdjustedPayload,
   DomainEvent, InventoryUnit, PurchaseStatus, StockCountStatus,
   KotCreatedPayload, BillFinalizedPayload, OrderItemCancelledPayload,
   BillRefundedPayload,
@@ -661,7 +661,7 @@ export class InventoryService implements OnModuleInit {
         const item = this.getItem(c.itemId);
         const movementId = this.recordMovement(raw, c.itemId, writeOff ? 'wastage' : 'return', Math.abs(c.qtyStorage), c.unit, writeOff ? 'Written off on cancellation/refund' : `Restored on ${referenceType} cancellation/refund ${referenceId}`, referenceType, referenceId, actorId);
         if (writeOff) {
-          this.events.emit('stock.wasted', { inventoryItemId: c.itemId, quantity: c.qtyStorage, unit: item.storageUnit, reason: 'Cancelled/refunded item written off' } as StockWastedPayload);
+          this.events.emit('stock.wasted', { inventoryItemId: c.itemId, quantity: c.qtyStorage, unit: item.storageUnit, reason: 'Cancelled/refunded item written off' });
         } else {
           this.events.emit('stock.deducted', { inventoryItemId: c.itemId, quantity: -c.qtyStorage, unit: item.storageUnit, referenceType, referenceId } as StockDeductedPayload);
         }
@@ -704,7 +704,7 @@ export class InventoryService implements OnModuleInit {
     );
     this.recordMovement(this.db.raw, input.inventoryItemId, 'wastage', -Math.abs(qtyStorage), input.unit, input.reason ?? null, 'wastage', id, actorId);
     const r = this.db.raw.prepare<[string], WastageRow>('SELECT * FROM wastage_records WHERE id=?').get(id) as WastageRow;
-    this.events.emit('stock.wasted', { inventoryItemId: input.inventoryItemId, quantity: qtyStorage, unit: input.unit, reason: input.reason ?? null } as StockWastedPayload);
+    this.events.emit('stock.wasted', { inventoryItemId: input.inventoryItemId, quantity: qtyStorage, unit: input.unit, reason: input.reason ?? null });
     if (item.lowStockAlert) {
       const after = this.currentStorageQty(input.inventoryItemId);
       if (after <= item.minStock) this.events.emit('stock.low', { inventoryItemId: input.inventoryItemId, inventoryItemName: item.name, currentStock: after, minStock: item.minStock, unit: item.storageUnit } as StockLowPayload);

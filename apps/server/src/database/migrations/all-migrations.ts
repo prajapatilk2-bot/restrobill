@@ -1214,4 +1214,136 @@ export const ALL_MIGRATIONS: Migration[] = [
       ])}
     `,
   },
+
+  // ── Phase 6: staff shifts and attendance ─────────────────────────────────────
+  {
+    name: '013_staff_shifts',
+    sql: `
+      -- Shift templates (template for shifts)
+      CREATE TABLE IF NOT EXISTS shift_templates (
+        id               TEXT PRIMARY KEY,
+        name             TEXT NOT NULL,
+        start_time       TEXT NOT NULL,
+        end_time         TEXT NOT NULL,
+        break_minutes    INTEGER NOT NULL DEFAULT 0,
+        late_grace_minutes INTEGER NOT NULL DEFAULT 0,
+        early_exit_grace_minutes INTEGER NOT NULL DEFAULT 0,
+        overnight_allowed INTEGER NOT NULL DEFAULT 0,
+        is_active        INTEGER NOT NULL DEFAULT 1,
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+
+      -- Shift assignments (assign a shift template to a staff member for a date)
+      CREATE TABLE IF NOT EXISTS shift_assignments (
+        id               TEXT PRIMARY KEY,
+        staff_id         TEXT NOT NULL REFERENCES users(id),
+        shift_template_id TEXT NOT NULL REFERENCES shift_templates(id),
+        date             TEXT NOT NULL,
+        start_override   TEXT,
+        end_override     TEXT,
+        is_week_off      INTEGER NOT NULL DEFAULT 0,
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_shift_assignments_staff ON shift_assignments(staff_id);
+      CREATE INDEX IF NOT EXISTS idx_shift_assignments_date ON shift_assignments(date);
+
+      -- Locations (GPS-based check-in locations)
+      CREATE TABLE IF NOT EXISTS locations (
+        id               TEXT PRIMARY KEY,
+        name             TEXT NOT NULL,
+        latitude         REAL NOT NULL,
+        longitude        REAL NOT NULL,
+        radius_meters    INTEGER NOT NULL DEFAULT 100,
+        is_active        INTEGER NOT NULL DEFAULT 1,
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+
+      -- QR codes (for check-in/check-out)
+      CREATE TABLE IF NOT EXISTS qr_codes (
+        id               TEXT PRIMARY KEY,
+        name             TEXT NOT NULL,
+        token_hash       TEXT NOT NULL,
+        location_id      TEXT REFERENCES locations(id),
+        is_active        INTEGER NOT NULL DEFAULT 1,
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT '',
+        last_used_at     TEXT
+      );
+
+      -- Punches (clock in/out records)
+      CREATE TABLE IF NOT EXISTS punches (
+        id               TEXT PRIMARY KEY,
+        staff_id         TEXT NOT NULL REFERENCES users(id),
+        type             TEXT NOT NULL CHECK (type IN ('check_in','check_out')),
+        qr_token_hash    TEXT,
+        latitude         REAL,
+        longitude        REAL,
+        accuracy         REAL,
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT '',
+        is_suspicious    INTEGER NOT NULL DEFAULT 0,
+        suspicion_reason TEXT
+      );
+
+      -- Overtime
+      CREATE TABLE IF NOT EXISTS overtime (
+        id               TEXT PRIMARY KEY,
+        staff_id         TEXT NOT NULL REFERENCES users(id),
+        start_time       TEXT NOT NULL,
+        end_time         TEXT NOT NULL,
+        hours            REAL NOT NULL DEFAULT 0,
+        rate_multiplier  REAL NOT NULL DEFAULT 1.0,
+        amount           INTEGER NOT NULL DEFAULT 0,
+        status           TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+        approver_id      TEXT REFERENCES users(id),
+        decided_at       TEXT,
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+
+      -- Leave types
+      CREATE TABLE IF NOT EXISTS leave_types (
+        id               TEXT PRIMARY KEY,
+        name             TEXT NOT NULL,
+        type             TEXT NOT NULL CHECK (type IN ('paid','unpaid','sick','custom')),
+        is_active        INTEGER NOT NULL DEFAULT 1,
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+
+      -- Manual attendance
+      CREATE TABLE IF NOT EXISTS manual_attendance (
+        id               TEXT PRIMARY KEY,
+        staff_id         TEXT NOT NULL REFERENCES users(id),
+        date             TEXT NOT NULL,
+        type             TEXT NOT NULL CHECK (type IN ('present','half_day','full_day','absent','leave')),
+        leave_type_id    TEXT REFERENCES leave_types(id),
+        reason           TEXT,
+        created_by       TEXT NOT NULL REFERENCES users(id),
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+
+      ${coreTriggers([
+        { table: 'shift_templates', entity: 'shift_template' },
+        { table: 'shift_assignments', entity: 'shift_assignment' },
+        { table: 'locations', entity: 'location' },
+        { table: 'qr_codes', entity: 'qr_code' },
+        { table: 'punches', entity: 'punch' },
+        { table: 'overtime', entity: 'overtime' },
+        { table: 'leave_types', entity: 'leave_type' },
+        { table: 'manual_attendance', entity: 'manual_attendance' },
+      ])}
+    `,
+  },
 ];

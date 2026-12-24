@@ -687,9 +687,113 @@ export interface StockAdjustedPayload {
   reason: string | null;
 }
 
-export interface StockWastedPayload {
-  inventoryItemId: UUID;
-  quantity: number;
-  unit: InventoryUnit;
-  reason: string | null;
+// ─── Shift types ──────────────────────────────────────────────────────────────
+
+export type ShiftType = 'check_in' | 'check_out';
+
+export interface ShiftTemplate {
+  id: UUID;
+  name: string;
+  start_time: string;
+  end_time: string;
+  break_minutes: number;
+  late_grace_minutes: number;
+  early_exit_grace_minutes: number;
+  overnight_allowed: boolean;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+  deviceId: string;
 }
+
+export interface ShiftAssignment {
+  id: UUID;
+  staff_id: UUID;
+  shift_template_id: UUID;
+  date: string;
+  start_override: string | null;
+  end_override: string | null;
+  is_week_off: boolean;
+  created_at: string;
+  updated_at: string;
+  deviceId: string;
+}
+
+export interface Location {
+  id: UUID;
+  name: string;
+  latitude: number;
+  longitude: number;
+  radius_meters: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+  deviceId: string;
+}
+
+export interface QRCode {
+  id: UUID;
+  name: string;
+  token_hash: string;
+  location_id: UUID | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+  deviceId: string;
+  last_used_at: string | null;
+}
+
+export interface Punch {
+  id: UUID;
+  staff_id: UUID;
+  type: ShiftType;
+  qr_token_hash: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  accuracy: number | null;
+  created_at: string;
+  device_id: string;
+  is_suspicious: boolean;
+  suspicion_reason: string | null;
+}
+
+export interface Overtime {
+  id: UUID;
+  staff_id: UUID;
+  start_time: string;
+  end_time: string;
+  hours: number;
+  rate_multiplier: number;
+  amount: number;
+  status: 'pending' | 'approved' | 'rejected';
+  approver_id: UUID | null;
+  decided_at: string | null;
+  created_at: string;
+  updated_at: string;
+  deviceId: string;
+}
+
+export interface LeaveType {
+  id: UUID;
+  name: string;
+  type: 'paid' | 'unpaid' | 'sick' | 'custom';
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+  deviceId: string;
+}
+
+export interface ManualAttendance {
+  id: UUID;
+  staff_id: UUID;
+  date: string;
+  type: 'present' | 'half_day' | 'full_day' | 'absent' | 'leave';
+  leave_type_id: UUID | null;
+  reason: string | null;
+  created_by: UUID;
+  created_at: string;
+  updated_at: string;
+  deviceId: string;
+}
+
+
