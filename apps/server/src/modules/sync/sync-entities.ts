@@ -85,6 +85,14 @@ const BASE_BUILDERS: Record<SyncEntityType, (db: Db, id: string) => Doc | null> 
   recipe: (db, id) => one(db, 'SELECT * FROM recipes WHERE id = ?', id) ?? null,
   recipe_ingredient: (db, id) => one(db, 'SELECT * FROM recipe_ingredients WHERE id = ?', id) ?? null,
   stock_reservation: (db, id) => one(db, 'SELECT * FROM stock_reservations WHERE id = ?', id) ?? null,
+  shift_template: (db, id) => one(db, 'SELECT * FROM shift_templates WHERE id = ?', id) ?? null,
+  shift_assignment: (db, id) => one(db, 'SELECT * FROM shift_assignments WHERE id = ?', id) ?? null,
+  location: (db, id) => one(db, 'SELECT * FROM locations WHERE id = ?', id) ?? null,
+  qr_code: (db, id) => one(db, 'SELECT * FROM qr_codes WHERE id = ?', id) ?? null,
+  punch: (db, id) => one(db, 'SELECT * FROM punches WHERE id = ?', id) ?? null,
+  overtime: (db, id) => one(db, 'SELECT * FROM overtime WHERE id = ?', id) ?? null,
+  leave_type: (db, id) => one(db, 'SELECT * FROM leave_types WHERE id = ?', id) ?? null,
+  manual_attendance: (db, id) => one(db, 'SELECT * FROM manual_attendance WHERE id = ?', id) ?? null,
 };
 
 export const DOC_BUILDERS: Record<string, (db: Db, id: string) => Doc | null> = {
@@ -108,6 +116,14 @@ const BACKFILL_SOURCES: { entity: SyncEntityType; table: string; idExpr: string 
   { entity: 'kot', table: 'kots', idExpr: 'id' },
   { entity: 'bill', table: 'bills', idExpr: 'id' },
   { entity: 'payment', table: 'payments', idExpr: 'id' },
+  { entity: 'shift_template', table: 'shift_templates', idExpr: 'id' },
+  { entity: 'shift_assignment', table: 'shift_assignments', idExpr: 'id' },
+  { entity: 'location', table: 'locations', idExpr: 'id' },
+  { entity: 'qr_code', table: 'qr_codes', idExpr: 'id' },
+  { entity: 'punch', table: 'punches', idExpr: 'id' },
+  { entity: 'overtime', table: 'overtime', idExpr: 'id' },
+  { entity: 'leave_type', table: 'leave_types', idExpr: 'id' },
+  { entity: 'manual_attendance', table: 'manual_attendance', idExpr: 'id' },
 ];
 
 /** Enqueues every existing entity. Caller runs this inside a transaction. */

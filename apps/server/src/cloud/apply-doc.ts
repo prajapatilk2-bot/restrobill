@@ -81,6 +81,15 @@ const BASE_SPECS: Record<SyncEntityType, EntitySpec> = {
   recipe: { table: 'recipes', idColumn: 'id' },
   recipe_ingredient: { table: 'recipe_ingredients', idColumn: 'id' },
   stock_reservation: { table: 'stock_reservations', idColumn: 'id' },
+  // shift/attendance
+  shift_template: { table: 'shift_templates', idColumn: 'id' },
+  shift_assignment: { table: 'shift_assignments', idColumn: 'id' },
+  location: { table: 'locations', idColumn: 'id' },
+  qr_code: { table: 'qr_codes', idColumn: 'id' },
+  punch: { table: 'punches', idColumn: 'id' },
+  overtime: { table: 'overtime', idColumn: 'id' },
+  leave_type: { table: 'leave_types', idColumn: 'id' },
+  manual_attendance: { table: 'manual_attendance', idColumn: 'id' },
 };
 
 export const ENTITY_SPECS: Record<string, EntitySpec> = {

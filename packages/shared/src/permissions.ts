@@ -59,6 +59,13 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   d('inventory.purchase', 'Inventory', 'Receive purchases and adjust stock on goods in'),
   d('inventory.adjust', 'Inventory', 'Record wastage, counts and manual stock adjustments'),
   d('inventory.report', 'Inventory', 'See the day-end inventory report and low-stock alerts'),
+  // ── staff shifts and attendance ──
+  d('shifts.view', 'Staff', 'See shifts, rosters and attendance'),
+  d('shifts.edit', 'Staff', 'Add and edit shifts, rosters and locations'),
+  d('attendance.view', 'Staff', 'See punches and attendance records'),
+  d('attendance.edit', 'Staff', 'Add and edit punches and manual attendance'),
+  d('attendance.approve', 'Staff', 'Approve or refuse overtime and attendance changes'),
+  d('attendance.report', 'Staff', 'See attendance and overtime reports'),
   // ── reports ──
   d('reports.dashboard', 'Reports', "See today's dashboard"),
   d('reports.cashflow', 'Reports', "See the day's money (cashflow)"),
@@ -124,6 +131,7 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
         'reports.cashflow', 'cash.manage', 'print.queue', 'whatsapp.send', 'expenses.add', 'table.hold', 'service.hold', 'reports.sales'),
       'bill.discount': { allow: true, maxPercentBps: 2000 },
       'inventory.view': { allow: true },
+      'attendance.view': { allow: true },
     },
   },
   // A waiter may take an item off an order; whether they may do it once the KITCHEN has it is the owner's rule in
@@ -226,6 +234,13 @@ export const LATER_ROLE_KEYS: readonly { id: string; roles: Record<string, Grant
     roles: {
       'role-manager': only('inventory.view', 'inventory.edit', 'inventory.purchase', 'inventory.adjust', 'inventory.report'),
       'role-cashier': only('inventory.view'),
+    },
+  },
+  {
+    id: 'phase6',
+    roles: {
+      'role-manager': only('shifts.view', 'shifts.edit', 'attendance.view', 'attendance.edit', 'attendance.approve', 'attendance.report'),
+      'role-cashier': only('attendance.view'),
     },
   },
 ];
