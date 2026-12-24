@@ -103,10 +103,10 @@ class Node {
 
   url(p) { return `http://127.0.0.1:${this.port}${p}`; }
 
-  async api(method, p, body, token) {
+  async api(method, p, body, token, headers) {
     const res = await fetch(this.url(p), {
       method,
-      headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined,
     });
     let json = null;

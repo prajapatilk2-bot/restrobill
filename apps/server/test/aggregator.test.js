@@ -117,7 +117,7 @@ describe('aggregator (swiggy/zomato)', () => {
     assert.equal(aggOrders[0].channel_order_id, 'SWIGGY_ORD_001');
     assert.equal(aggOrders[0].channel, 'swiggy');
     assert.equal(aggOrders[0].customer_name, 'Ravi Kumar');
-    assert.equal(aggOrders[0].status, 'received');
+    assert.equal(aggOrders[0].status, 'accepted');
 
     // internal order should exist (placed via Common Order Engine)
     const orders = assertOk(await pc.api('GET', '/api/orders', null, mTok));
@@ -309,6 +309,170 @@ describe('aggregator (swiggy/zomato)', () => {
     // manager can view orders
     const o = await pc.api('GET', '/api/aggregator/orders', null, mTok);
     assert.equal(o.status, 200);
+  });
+
+  // ── Menu channel availability ─────────────────────────────────────────────
+
+  test('menu channel availability: set and get availability per channel', async (t) => {
+    const { dir, ids } = freshFolder();
+    const pc = new Pc({ dataDir: dir });
+    t.after(() => pc.stop());
+    await pc.start();
+
+    const mTok = (await assertOk(await login(pc, ids.manager, '555555'), 'manager in')).token;
+
+    // create a menu item first
+    const cat = assertOk(await pc.api('POST', '/api/menu/categories', { name: 'Main', sortOrder: 1 }, mTok));
+    const menuItem = assertOk(await pc.api('POST', '/api/menu/items', {
+      categoryId: cat.id, name: 'Paneer Butter Masala', basePrice: 25000, isVeg: true, cgstRate: 250, sgstRate: 250,
+    }, mTok));
+
+    // set availability for swiggy
+    const swiggyAvail = assertOk(await pc.api('POST', '/api/aggregator/menu-availability', {
+      menu_item_id: menuItem.id,
+      channel: 'swiggy',
+      is_available: true,
+    }, mTok));
+    assert.equal(swiggyAvail.menu_item_id, menuItem.id);
+    assert.equal(swiggyAvail.channel, 'swiggy');
+    assert.equal(swiggyAvail.is_available, true);
+
+    // set availability for zomato (unavailable)
+    const zomatoAvail = assertOk(await pc.api('POST', '/api/aggregator/menu-availability', {
+      menu_item_id: menuItem.id,
+      channel: 'zomato',
+      is_available: false,
+    }, mTok));
+    assert.equal(zomatoAvail.menu_item_id, menuItem.id);
+    assert.equal(zomatoAvail.channel, 'zomato');
+    assert.equal(zomatoAvail.is_available, false);
+
+    // list all availability for this menu item
+    const all = assertOk(await pc.api('GET', '/api/aggregator/menu-availability?menu_item_id=' + menuItem.id, null, mTok));
+    assert.equal(all.length, 2);
+    assert.equal(all.find(a => a.channel === 'swiggy').is_available, true);
+    assert.equal(all.find(a => a.channel === 'zomato').is_available, false);
+  });
+
+  // ── Kitchen section assignment ────────────────────────────────────────────
+
+  test('kitchen section assignment: assign and retrieve kitchen section', async (t) => {
+    const { dir, ids } = freshFolder();
+    const pc = new Pc({ dataDir: dir });
+    t.after(() => pc.stop());
+    await pc.start();
+
+    const mTok = (await assertOk(await login(pc, ids.manager, '555555'), 'manager in')).token;
+
+    // create channel
+    const channel = assertOk(await pc.api('POST', '/api/aggregator/channels', {
+      channel: 'swiggy',
+      name: 'Swiggy Main',
+      api_key: 'key',
+      api_secret: 'secret',
+      webhook_url: 'https://example.com/webhook',
+    }, mTok));
+
+    // create menu item and order via webhook
+    const cat = assertOk(await pc.api('POST', '/api/menu/categories', { name: 'Main', sortOrder: 1 }, mTok));
+    const menuItem = assertOk(await pc.api('POST', '/api/menu/items', {
+      categoryId: cat.id, name: 'Paneer Butter Masala', basePrice: 25000, isVeg: true, cgstRate: 250, sgstRate: 250,
+    }, mTok));
+
+    const payload = {
+      channel_order_id: 'SWIGGY_KITCHEN_001',
+      customer_name: 'Test Customer',
+      customer_mobile: '+91-9999999999',
+      delivery_address: 'Test Address',
+      delivery_person: 'Rider',
+      items: [
+        { channel_item_id: menuItem.id, item_name: 'Paneer Butter Masala', quantity: 1, unit_price: 25000, total_price: 25000, cgst_rate: 250, sgst_rate: 250 },
+      ],
+    };
+    const sig = crypto.createHmac('sha256', channel.api_secret).update(JSON.stringify(payload)).digest('hex');
+
+    assertOk(await pc.api('POST', `/api/webhooks/aggregator/swiggy/order`, payload, mTok, { 'x-signature': sig }));
+
+    // assign kitchen section
+    const aggOrders = assertOk(await pc.api('GET', '/api/aggregator/orders', null, mTok));
+    const aggOrderId = aggOrders[0].id;
+
+    const assigned = assertOk(await pc.api('POST', `/api/aggregator/orders/${aggOrderId}/kitchen-section`, {
+      section: 'Main Kitchen',
+    }, mTok));
+    assert.equal(assigned.assigned_kitchen_section, 'Main Kitchen');
+
+    // verify retrieval
+    const got = assertOk(await pc.api('GET', `/api/aggregator/orders/${aggOrderId}`, null, mTok));
+    assert.equal(got.assigned_kitchen_section, 'Main Kitchen');
+  });
+
+  // ── Order status sync ──────────────────────────────────────────────────────
+
+  test('order status sync: accept → preparing → ready → delivered lifecycle', async (t) => {
+    const { dir, ids } = freshFolder();
+    const pc = new Pc({ dataDir: dir });
+    t.after(() => pc.stop());
+    await pc.start();
+
+    const mTok = (await assertOk(await login(pc, ids.manager, '555555'), 'manager in')).token;
+
+    // create channel and order
+    const channel = assertOk(await pc.api('POST', '/api/aggregator/channels', {
+      channel: 'zomato',
+      name: 'Zomato Main',
+      api_key: 'key',
+      api_secret: 'secret',
+      webhook_url: 'https://zomato.example.com/webhook',
+    }, mTok));
+
+    const cat = assertOk(await pc.api('POST', '/api/menu/categories', { name: 'Main', sortOrder: 1 }, mTok));
+    const menuItem = assertOk(await pc.api('POST', '/api/menu/items', {
+      categoryId: cat.id, name: 'Butter Naan', basePrice: 8000, isVeg: true, cgstRate: 250, sgstRate: 250,
+    }, mTok));
+
+    const payload = {
+      channel_order_id: 'ZOMATO_KITCHEN_001',
+      customer_name: 'Test Customer',
+      customer_mobile: '+91-8888888888',
+      delivery_address: 'Test Address',
+      items: [
+        { channel_item_id: menuItem.id, item_name: 'Butter Naan', quantity: 2, unit_price: 8000, total_price: 16000, cgst_rate: 250, sgst_rate: 250 },
+      ],
+    };
+    const sig = crypto.createHmac('sha256', channel.api_secret).update(JSON.stringify(payload)).digest('hex');
+    assertOk(await pc.api('POST', '/api/webhooks/aggregator/zomato/order', payload, mTok, { 'x-signature': sig }));
+
+    const aggOrders = assertOk(await pc.api('GET', '/api/aggregator/orders', null, mTok));
+    const aggOrderId = aggOrders[0].id;
+
+    // accept
+    const accepted = assertOk(await pc.api('POST', `/api/aggregator/orders/${aggOrderId}/status`, {
+      status: 'accepted',
+    }, mTok));
+    assert.equal(accepted.status, 'accepted');
+
+    // prepare
+    const preparing = assertOk(await pc.api('POST', `/api/aggregator/orders/${aggOrderId}/status`, {
+      status: 'preparing',
+    }, mTok));
+    assert.equal(preparing.status, 'preparing');
+
+    // ready
+    const ready = assertOk(await pc.api('POST', `/api/aggregator/orders/${aggOrderId}/status`, {
+      status: 'ready',
+    }, mTok));
+    assert.equal(ready.status, 'ready');
+
+    // delivered
+    const delivered = assertOk(await pc.api('POST', `/api/aggregator/orders/${aggOrderId}/status`, {
+      status: 'delivered',
+    }, mTok));
+    assert.equal(delivered.status, 'delivered');
+
+    // verify final state
+    const final = assertOk(await pc.api('GET', `/api/aggregator/orders/${aggOrderId}`, null, mTok));
+    assert.equal(final.status, 'delivered');
   });
 
 });

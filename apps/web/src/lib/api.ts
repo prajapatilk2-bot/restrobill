@@ -15,6 +15,8 @@ import type {
   LowStockItem, DeductionMode, StockDeductionTiming, NegativeStockPolicy,
   ShiftTemplate, ShiftAssignment, Location, QRCode, Punch, Overtime,
   LeaveType, ManualAttendance, AttendanceAlert,
+  AggregatorChannel, AggregatorOrder, AggregatorChannelType, AggregatorOrderStatus,
+  AggregatorEventType, IntegrationEvent, MenuChannelAvailability,
 } from '@restrobill/shared';
 
 const BASE = '/api';
@@ -656,6 +658,51 @@ export const attendance = {
   },
   respondToAlert: (id: string, resolution: 'punch_out' | 'official_work', reason?: string | null) =>
     post<void>(`/attendance/alerts/${id}/respond`, { resolution, reason }),
+};
+
+// ─── Aggregator channels (Swiggy / Zomato) ──────────────────────────────────
+
+export const aggregator = {
+  // channels
+  listChannels: (channel?: AggregatorChannelType) => {
+    let url = '/aggregator/channels';
+    if (channel) url += `?channel=${encodeURIComponent(channel)}`;
+    return get<AggregatorChannel[]>(url);
+  },
+  getChannel: (id: string) => get<AggregatorChannel>(`/aggregator/channels/${id}`),
+  createChannel: (data: any) => post<AggregatorChannel>('/aggregator/channels', data),
+  updateChannel: (id: string, data: any) => patch<AggregatorChannel>(`/aggregator/channels/${id}`, data),
+  deleteChannel: (id: string) => del<void>(`/aggregator/channels/${id}`),
+
+  // orders
+  listOrders: (channel?: AggregatorChannelType) => {
+    let url = '/aggregator/orders';
+    if (channel) url += `?channel=${encodeURIComponent(channel)}`;
+    return get<AggregatorOrder[]>(url);
+  },
+  getOrder: (id: string) => get<AggregatorOrder>(`/aggregator/orders/${id}`),
+  acceptOrder: (id: string) => post<void>(`/aggregator/orders/${id}/accept`, {}),
+  rejectOrder: (id: string, reason?: string | null) => post<void>(`/aggregator/orders/${id}/reject`, { reason }),
+  cancelOrder: (id: string, reason?: string | null) => post<void>(`/aggregator/orders/${id}/cancel`, { reason }),
+
+  // integration events
+  listEvents: (channel?: AggregatorChannelType, processed?: boolean) => {
+    let url = '/aggregator/events';
+    const qs: string[] = [];
+    if (channel) qs.push(`channel=${encodeURIComponent(channel)}`);
+    if (processed !== undefined) qs.push(`processed=${processed}`);
+    if (qs.length) url += '?' + qs.join('&');
+    return get<IntegrationEvent[]>(url);
+  },
+
+  // menu channel availability
+  listMenuAvailability: (menuItemId?: string) => {
+    let url = '/aggregator/menu-availability';
+    if (menuItemId) url += `?menu_item_id=${encodeURIComponent(menuItemId)}`;
+    return get<MenuChannelAvailability[]>(url);
+  },
+  setMenuAvailability: (menuItemId: string, channel: AggregatorChannelType, isAvailable: boolean) =>
+    post<MenuChannelAvailability>('/aggregator/menu-availability', { menu_item_id: menuItemId, channel, is_available: isAvailable }),
 };
 
 // ─── Formatting helpers (paise → display) ─────────────────────────────────────

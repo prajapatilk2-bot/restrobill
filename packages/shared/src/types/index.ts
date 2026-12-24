@@ -897,3 +897,11 @@ export interface IntegrationEvent {
   created_at: string;
   deviceId: string;
 }
+
+export interface MenuChannelAvailability {
+  menu_item_id: UUID;
+  channel: AggregatorChannelType;
+  is_available: boolean;
+  updated_at: string;
+  deviceId: string;
+}

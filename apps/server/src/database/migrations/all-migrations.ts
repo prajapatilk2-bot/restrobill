@@ -1452,4 +1452,22 @@ export const ALL_MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_integration_events_channel_order ON integration_events(channel, channel_order_id);
     `,
   },
+
+  // ── Phase 7b: Menu channel availability overrides ────────────────────────
+  {
+    name: '017_menu_channel_availability',
+    sql: `
+      -- Menu item availability per aggregator channel
+      -- Allows hiding items on Swiggy but keeping them on Zomato/Dine-in
+      CREATE TABLE IF NOT EXISTS menu_channel_availability (
+        menu_item_id   TEXT NOT NULL REFERENCES menu_items(id),
+        channel        TEXT NOT NULL CHECK (channel IN ('swiggy','zomato')),
+        is_available   INTEGER NOT NULL DEFAULT 1,
+        updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        device_id      TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (menu_item_id, channel)
+      );
+      CREATE INDEX IF NOT EXISTS idx_menu_channel_availability_channel ON menu_channel_availability(channel);
+    `,
+  },
 ];
