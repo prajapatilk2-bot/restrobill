@@ -7,6 +7,8 @@
  *
  * Depends on the first-run wizard (00-first-run-wizard.spec.ts) which creates the admin
  * user (Admin / 482115) on the empty folder. Run both specs together.
+ *
+ * Uses ONLY screens — no request.post/fetch to simulate server actions.
  */
 import { test, expect } from '@playwright/test';
 import { login } from '../support/helpers';
@@ -40,12 +42,6 @@ test('inventory: item, supplier, purchase, recipe, waiter order, stock down/up, 
   await page.getByRole('button', { name: 'Create item' }).click();
   await expect(page.getByText('Item created')).toBeVisible();
   await page.waitForTimeout(500);
-
-  // ── Get stock item ID for API checks ──
-  const token = await page.evaluate(() => localStorage.getItem('token'));
-  const itemsRes = await page.request.get('/api/inventory/items', { headers: { Authorization: `Bearer ${token}` } });
-  const itemsJson = await itemsRes.json();
-  const itemId = itemsJson.find((i: any) => i.name === 'Test Atta').id;
 
   // ── Add a supplier ──
   await page.getByRole('button', { name: 'Suppliers' }).click();
@@ -98,10 +94,12 @@ test('inventory: item, supplier, purchase, recipe, waiter order, stock down/up, 
 
   // ── Create tables ──
   await page.getByRole('link', { name: /🪑 Tables/ }).click();
+  await expect(page.getByRole('heading', { name: /Tables/ })).toBeVisible();
   await page.getByRole('button', { name: 'Bulk Create' }).click();
   await page.getByLabel('Number of tables').fill('4');
   await page.getByRole('button', { name: 'Create 4 tables' }).click();
-  await expect(page.getByText('Created 4 tables')).toBeVisible();
+  await expect(page.getByText('Created 4 tables')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('heading', { name: /Tables \(4\)/ })).toBeVisible();
   await page.waitForTimeout(500);
 
   // ── Create a waiter and a cashier ──
@@ -130,15 +128,6 @@ test('inventory: item, supplier, purchase, recipe, waiter order, stock down/up, 
   await page.getByRole('button', { name: /^Send Order/ }).click();
   await expect(page.getByText('Order sent to kitchen!')).toBeVisible();
   await page.waitForTimeout(8000); // allow KOT creation + stock deduction to complete
-
-  // Debug: check KOT and stock via API
-  const tok = await page.evaluate(() => localStorage.getItem('token'));
-  const kotsRes = await page.request.get('/api/kots', { headers: { Authorization: `Bearer ${tok}` } });
-  const kotsData = await kotsRes.json();
-  console.log('KOTs after order:', JSON.stringify(kotsData, null, 2));
-  const stockRes = await page.request.get(`/api/inventory/stock?item=${itemId}`, { headers: { Authorization: `Bearer ${tok}` } });
-  const stockData = await stockRes.json();
-  console.log('Stock after order:', stockData.quantity, stockData.unit);
 
   // ── Stock went down: usage movement in the ledger ──
   await page.evaluate(() => localStorage.clear());
