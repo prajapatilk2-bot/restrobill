@@ -135,7 +135,7 @@ export class AttendanceService {
     if (date) { sql += ' AND date=?'; params.push(date); }
     sql += ' ORDER BY date, start_override';
     const stmt = this.db.raw.prepare(sql) as any;
-    return stmt.all(...(params as any[])) as ShiftAssignmentRow[]).map(r => this.mapShiftAssignment(r));
+    return stmt.all(...(params as any[])).map((r: ShiftAssignmentRow) => this.mapShiftAssignment(r));
   }
 
   createAssignment(input: {
@@ -395,7 +395,7 @@ export class AttendanceService {
     if (staffId) { sql += ' AND staff_id=?'; params.push(staffId); }
     sql += ' ORDER BY date DESC';
     const stmt = this.db.raw.prepare(sql) as any;
-    return stmt.all(...params) as ManualAttendanceRow[]).map(r => this.mapManualAttendance(r));
+    return stmt.all(...(params as any[])).map((r: ManualAttendanceRow) => this.mapManualAttendance(r));
   }
 
   createManualAttendance(input: {
