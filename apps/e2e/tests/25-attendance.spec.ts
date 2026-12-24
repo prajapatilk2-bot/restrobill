@@ -60,12 +60,12 @@ test('attendance admin screens: locations, shifts, QR codes, alerts, manual atte
   await expect(page.getByRole('heading', { name: 'QR codes' })).toBeVisible();
   await page.getByRole('button', { name: '+ Generate QR Code' }).first().click();
   await page.getByLabel('QR code name').fill('Entrance QR 1');
-  await page.getByRole('button', { name: 'Generate QR code' }).click();
+  await page.getByRole('button', { name: 'Generate QR code' }).first().click();
   await expect(page.getByText('QR code created')).toBeVisible();
   await page.waitForTimeout(300);
   await page.getByRole('button', { name: '+ Generate QR Code' }).first().click();
   await page.getByLabel('QR code name').fill('Entrance QR 2');
-  await page.getByRole('button', { name: 'Generate QR code' }).click();
+  await page.getByRole('button', { name: 'Generate QR code' }).first().click();
   await expect(page.getByText('QR code created')).toBeVisible();
   await page.waitForTimeout(300);
 
