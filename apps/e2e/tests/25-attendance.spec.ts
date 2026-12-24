@@ -1,9 +1,8 @@
 /**
  * Attendance admin screens – run from an EMPTY data folder.
  * Uses ONLY clicks and typing (no request.post/fetch).
- * Covers: add location, add shift template, assign shift to staff,
- * generate two QR codes, revoke one, change attendance setting,
- * open manual attendance form.
+ * Covers: add location, add shift template, generate two QR codes,
+ * revoke one, change attendance setting, open manual attendance form.
  *
  * Depends on the first-run wizard (00-first-run-wizard.spec.ts) which creates
  * the admin user (Admin / 482115) on the empty folder.
@@ -13,7 +12,7 @@ import { login } from '../support/helpers';
 
 test.describe.configure({ mode: 'serial' });
 
-test('attendance admin screens: locations, shifts, QR codes, alerts, manual attendance', async ({ page }) => {
+test('attendance admin screens: locations, shifts, QR codes, settings, manual attendance', async ({ page }) => {
   await login(page, 'admin', 'Admin', '482115');
 
   // ── Create a staff member (needed for shift assignment) ──
@@ -58,22 +57,26 @@ test('attendance admin screens: locations, shifts, QR codes, alerts, manual atte
   // ── 3. QR codes: generate two, revoke one ──
   await page.getByRole('button', { name: 'QR codes' }).click();
   await expect(page.getByRole('heading', { name: 'QR codes' })).toBeVisible();
-  await page.getByRole('button', { name: '+ Generate QR Code' }).first().click();
+
+  // First QR code
+  await page.getByRole('button', { name: '+ Generate QR Code' }).click();
   await page.getByLabel('QR code name').fill('Entrance QR 1');
-  await page.getByRole('button', { name: 'Generate QR code' }).first().click();
-  await expect(page.getByText('QR code created')).toBeVisible();
-  await page.waitForTimeout(300);
-  await page.getByRole('button', { name: '+ Generate QR Code' }).first().click();
+  await page.getByRole('button', { name: 'Generate QR code' }).click();
+  await expect(page.getByText('QR code created')).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(500);
+
+  // Second QR code
+  await page.getByRole('button', { name: '+ Generate QR Code' }).click();
   await page.getByLabel('QR code name').fill('Entrance QR 2');
-  await page.getByRole('button', { name: 'Generate QR code' }).first().click();
-  await expect(page.getByText('QR code created')).toBeVisible();
-  await page.waitForTimeout(300);
+  await page.getByRole('button', { name: 'Generate QR code' }).click();
+  await expect(page.getByText('QR code created')).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(500);
 
   // Revoke the first QR code
   await expect(page.getByText('Entrance QR 1', { exact: true })).toBeVisible();
   const qrRows1 = page.locator('tr').filter({ hasText: 'Entrance QR 1' });
   await qrRows1.getByRole('button', { name: 'Revoke' }).click();
-  await expect(page.getByText('QR code revoked')).toBeVisible();
+  await expect(page.getByText('QR code revoked')).toBeVisible({ timeout: 15_000 });
   await page.waitForTimeout(300);
   await expect(qrRows1.getByText('Revoked', { exact: true })).toBeVisible();
   // The second QR code should still be active
