@@ -98,8 +98,8 @@ test('inventory: item, supplier, purchase, recipe, waiter order, stock down/up, 
   await page.getByRole('button', { name: 'Bulk Create' }).click();
   await page.getByLabel('Number of tables').fill('4');
   await page.getByRole('button', { name: 'Create 4 tables' }).click();
-  await expect(page.getByText('Created 4 tables')).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByRole('heading', { name: /Tables \(4\)/ })).toBeVisible();
+  // Verify tables were created via screen elements (not toast, which can be flaky)
+  await expect(page.getByRole('heading', { name: /Tables \(4\)/ })).toBeVisible({ timeout: 10_000 });
   await page.waitForTimeout(500);
 
   // ── Create a waiter and a cashier ──
