@@ -168,6 +168,7 @@ export const REPORT_KINDS: readonly ReportKind[] = [
   { id: 'expenses', label: 'Expenses', hint: 'Money spent, by category, vendor or day.', perm: 'reports.expenses' },
   { id: 'gst-summary', label: 'GST summary', hint: 'Tax collected, ready for your accountant. Credit notes are taken off.', perm: 'reports.gst' },
   { id: 'non-tax-bills', label: 'Bills with no tax', hint: 'Every bill made without tax, with who made it.', perm: 'reports.nonTax' },
+  { id: 'staff-monthly', label: 'Monthly staff report', hint: 'Working days, hours, late, early exit, overtime, leaves and approvals per staff member.', perm: 'reports.staff' },
 ];
 
 export interface ReportFilters {

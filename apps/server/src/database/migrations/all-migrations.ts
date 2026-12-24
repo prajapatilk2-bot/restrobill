@@ -1359,6 +1359,7 @@ export const ALL_MIGRATIONS: Migration[] = [
       ALTER TABLE restaurant_settings ADD COLUMN attendance_accuracy_meters INTEGER NOT NULL DEFAULT 100;
       ALTER TABLE restaurant_settings ADD COLUMN attendance_gps_required INTEGER NOT NULL DEFAULT 1;
       ALTER TABLE restaurant_settings ADD COLUMN overtime_approval_required INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE restaurant_settings ADD COLUMN whatsapp_on_shift_change INTEGER NOT NULL DEFAULT 0;
     `,
   },
 
@@ -1385,6 +1386,9 @@ export const ALL_MIGRATIONS: Migration[] = [
 
       -- Location for shift assignments (roster location)
       ALTER TABLE shift_assignments ADD COLUMN location_id TEXT REFERENCES locations(id);
+
+      -- WhatsApp message text for shift changes and other non-bill messages
+      ALTER TABLE whatsapp_queue ADD COLUMN message TEXT;
     `,
   },
 ];

@@ -13,6 +13,8 @@ import type {
   InventoryItem, UnitConversion, Supplier, Purchase, StockBatch, StockMovement,
   StockCount, StockCountItem, Adjustment, WastageRecord, Recipe, InventoryDayReportRow,
   LowStockItem, DeductionMode, StockDeductionTiming, NegativeStockPolicy,
+  ShiftTemplate, ShiftAssignment, Location, QRCode, Punch, Overtime,
+  LeaveType, ManualAttendance, AttendanceAlert,
 } from '@restrobill/shared';
 
 const BASE = '/api';
@@ -569,6 +571,91 @@ export const inventory = {
   // reservations
   reserveStock: (body: any) => post<{ reservationId: string }>('/inventory/reserve', body),
   releaseStock: (reservationId: string) => del(`/inventory/reserve/${encodeURIComponent(reservationId)}`),
+};
+
+// ─── Attendance ──────────────────────────────────────────────────────────────
+
+export const attendance = {
+  // shift templates
+  listTemplates: () => get<ShiftTemplate[]>('/attendance/shift-templates'),
+  createTemplate: (data: Partial<ShiftTemplate>) => post<ShiftTemplate>('/attendance/shift-templates', data),
+
+  // shift assignments
+  listAssignments: (staffId?: string, date?: string) => {
+    let url = '/attendance/shift-assignments';
+    const qs: string[] = [];
+    if (staffId) qs.push(`staff_id=${encodeURIComponent(staffId)}`);
+    if (date) qs.push(`date=${encodeURIComponent(date)}`);
+    if (qs.length) url += '?' + qs.join('&');
+    return get<ShiftAssignment[]>(url);
+  },
+  createAssignment: (data: any) => post<ShiftAssignment>('/attendance/shift-assignments', data),
+
+  // locations
+  listLocations: () => get<Location[]>('/attendance/locations'),
+  createLocation: (data: any) => post<Location>('/attendance/locations', data),
+  deleteLocation: (id: string) => del<void>(`/attendance/locations/${id}`),
+
+  // qr codes
+  listQRCodes: () => get<QRCode[]>('/attendance/qr-codes'),
+  createQRCode: (data: any) => post<QRCode>('/attendance/qr-codes', data),
+  revokeQRCode: (id: string) => post<void>(`/attendance/qr-codes/${id}/revoke`, {}),
+
+  // punches
+  listPunches: (staffId?: string, from?: string, to?: string) => {
+    let url = '/attendance/punches';
+    const qs: string[] = [];
+    if (staffId) qs.push(`staff_id=${encodeURIComponent(staffId)}`);
+    if (from) qs.push(`from=${encodeURIComponent(from)}`);
+    if (to) qs.push(`to=${encodeURIComponent(to)}`);
+    if (qs.length) url += '?' + qs.join('&');
+    return get<Punch[]>(url);
+  },
+  createPunch: (data: any) => post<Punch>('/attendance/punches', data),
+
+  // overtime
+  listOvertime: (staffId?: string, status?: string) => {
+    let url = '/attendance/overtime';
+    const qs: string[] = [];
+    if (staffId) qs.push(`staff_id=${encodeURIComponent(staffId)}`);
+    if (status) qs.push(`status=${encodeURIComponent(status)}`);
+    if (qs.length) url += '?' + qs.join('&');
+    return get<Overtime[]>(url);
+  },
+  createOvertime: (data: any) => post<Overtime>('/attendance/overtime', data),
+  approveOvertime: (id: string) => post<Overtime>(`/attendance/overtime/${id}/approve`, {}),
+  overtimeByHours: (staffId: string, from?: string, to?: string) => {
+    let url = `/attendance/overtime/hours?staff_id=${encodeURIComponent(staffId)}`;
+    if (from) url += `&from=${encodeURIComponent(from)}`;
+    if (to) url += `&to=${encodeURIComponent(to)}`;
+    return get<{ hours: number; count: number }>(url);
+  },
+  overtimeByDay: (staffId: string, date: string) =>
+    get<{ hours: number; count: number }>(`/attendance/overtime/day?staff_id=${encodeURIComponent(staffId)}&date=${encodeURIComponent(date)}`),
+
+  // leave types
+  listLeaveTypes: () => get<LeaveType[]>('/attendance/leave-types'),
+  createLeaveType: (data: any) => post<LeaveType>('/attendance/leave-types', data),
+
+  // manual attendance
+  listManualAttendance: (staffId?: string) => {
+    let url = '/attendance/manual-attendance';
+    if (staffId) url += `?staff_id=${encodeURIComponent(staffId)}`;
+    return get<ManualAttendance[]>(url);
+  },
+  createManualAttendance: (data: any) => post<ManualAttendance>('/attendance/manual-attendance', data),
+
+  // alerts
+  listAlerts: (staffId?: string, status?: string) => {
+    let url = '/attendance/alerts';
+    const qs: string[] = [];
+    if (staffId) qs.push(`staff_id=${encodeURIComponent(staffId)}`);
+    if (status) qs.push(`status=${encodeURIComponent(status)}`);
+    if (qs.length) url += '?' + qs.join('&');
+    return get<AttendanceAlert[]>(url);
+  },
+  respondToAlert: (id: string, resolution: 'punch_out' | 'official_work', reason?: string | null) =>
+    post<void>(`/attendance/alerts/${id}/respond`, { resolution, reason }),
 };
 
 // ─── Formatting helpers (paise → display) ─────────────────────────────────────

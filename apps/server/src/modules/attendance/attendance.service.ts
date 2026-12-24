@@ -92,6 +92,7 @@ interface SettingsRow {
   attendance_accuracy_meters: number;
   attendance_gps_required: number;
   overtime_approval_required: number;
+  whatsapp_on_shift_change: number;
 }
 
 /** Haversine distance in meters between two lat/lon points. */
@@ -116,10 +117,10 @@ export class AttendanceService {
 
   private getSettings(): SettingsRow {
     const r = this.db.raw.prepare<[], SettingsRow>(
-      'SELECT attendance_accuracy_meters, attendance_gps_required, overtime_approval_required FROM restaurant_settings WHERE id=1'
+      'SELECT attendance_accuracy_meters, attendance_gps_required, overtime_approval_required, whatsapp_on_shift_change FROM restaurant_settings WHERE id=1'
     ).get() as SettingsRow | undefined;
     if (!r) {
-      return { attendance_accuracy_meters: 100, attendance_gps_required: 1, overtime_approval_required: 1 };
+      return { attendance_accuracy_meters: 100, attendance_gps_required: 1, overtime_approval_required: 1, whatsapp_on_shift_change: 0 };
     }
     return r;
   }
@@ -194,6 +195,7 @@ export class AttendanceService {
       input.is_week_off ? 1 : 0, input.location_id ?? null,
       ts, ts, this.db.deviceId,
     );
+
     return this.getAssignment(id);
   }
 

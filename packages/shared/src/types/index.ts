@@ -71,6 +71,11 @@ export interface RestaurantSettings {
   /** Windows printer name for USB mode (Devices & Printers, e.g. "EPSON TM-T82") */
   printerName: string;
   deviceId: string;
+  /** Attendance settings */
+  attendanceAccuracyMeters: number;
+  attendanceGpsRequired: boolean;
+  overtimeApprovalRequired: boolean;
+  whatsappOnShiftChange: boolean;
 }
 
 export interface User {
