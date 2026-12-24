@@ -721,6 +721,7 @@ export interface ShiftAssignment {
   start_override: string | null;
   end_override: string | null;
   is_week_off: boolean;
+  location_id: UUID | null;
   created_at: string;
   updated_at: string;
   deviceId: string;
@@ -801,5 +802,19 @@ export interface ManualAttendance {
   created_by: UUID;
   created_at: string;
   updated_at: string;
+  deviceId: string;
+}
+
+export interface AttendanceAlert {
+  id: UUID;
+  staff_id: UUID;
+  punch_id: UUID;
+  type: 'outside_radius';
+  status: 'pending' | 'resolved';
+  resolution: 'punch_out' | 'official_work' | null;
+  reason: string | null;
+  created_at: string;
+  resolved_at: string | null;
+  resolved_by: UUID | null;
   deviceId: string;
 }

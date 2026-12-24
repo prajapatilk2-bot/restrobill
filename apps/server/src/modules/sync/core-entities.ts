@@ -55,6 +55,16 @@ export const CORE_ENTITIES: readonly CoreEntity[] = [
   { type: 'recipe', table: 'recipes', merge: 'edit', label: 'recipe' },
   { type: 'recipe_ingredient', table: 'recipe_ingredients', merge: 'append', label: 'recipe ingredient' },
   { type: 'stock_reservation', table: 'stock_reservations', merge: 'append', label: 'stock reservation' },
+  // phase 6: staff shifts and attendance
+  { type: 'shift_template', table: 'shift_templates', merge: 'edit', label: 'shift template' },
+  { type: 'shift_assignment', table: 'shift_assignments', merge: 'append', label: 'shift assignment' },
+  { type: 'location', table: 'locations', merge: 'edit', label: 'location' },
+  { type: 'qr_code', table: 'qr_codes', merge: 'edit', label: 'QR code' },
+  { type: 'punch', table: 'punches', merge: 'append', label: 'punch' },
+  { type: 'overtime', table: 'overtime', merge: 'append', label: 'overtime' },
+  { type: 'leave_type', table: 'leave_types', merge: 'edit', label: 'leave type' },
+  { type: 'manual_attendance', table: 'manual_attendance', merge: 'append', label: 'manual attendance' },
+  { type: 'attendance_alert', table: 'attendance_alerts', merge: 'append', label: 'attendance alert' },
 ];
 
 /** Rows that belong to another record and travel with it (the parent's id is the document's id). */

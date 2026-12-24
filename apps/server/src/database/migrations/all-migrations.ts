@@ -1361,4 +1361,30 @@ export const ALL_MIGRATIONS: Migration[] = [
       ALTER TABLE restaurant_settings ADD COLUMN overtime_approval_required INTEGER NOT NULL DEFAULT 1;
     `,
   },
+
+  // ── Phase 6c: attendance alerts ───────────────────────────────────────────
+  {
+    name: '015_attendance_alerts',
+    sql: `
+      -- Alerts raised when a punched-in staff member's next check-in is outside the radius
+      CREATE TABLE IF NOT EXISTS attendance_alerts (
+        id               TEXT PRIMARY KEY,
+        staff_id         TEXT NOT NULL REFERENCES users(id),
+        punch_id         TEXT NOT NULL REFERENCES punches(id),
+        type             TEXT NOT NULL DEFAULT 'outside_radius' CHECK (type IN ('outside_radius')),
+        status           TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','resolved')),
+        resolution       TEXT CHECK (resolution IN ('punch_out','official_work')),
+        reason           TEXT,
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        resolved_at      TEXT,
+        resolved_by      TEXT REFERENCES users(id),
+        device_id        TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX IF NOT EXISTS idx_attendance_alerts_staff ON attendance_alerts(staff_id);
+      CREATE INDEX IF NOT EXISTS idx_attendance_alerts_status ON attendance_alerts(status);
+
+      -- Location for shift assignments (roster location)
+      ALTER TABLE shift_assignments ADD COLUMN location_id TEXT REFERENCES locations(id);
+    `,
+  },
 ];

@@ -66,6 +66,7 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   d('attendance.edit', 'Staff', 'Add and edit punches and manual attendance'),
   d('attendance.approve', 'Staff', 'Approve or refuse overtime and attendance changes'),
   d('attendance.report', 'Staff', 'See attendance and overtime reports'),
+  d('attendance.alerts', 'Staff', 'See and respond to attendance alerts (outside radius)'),
   // ── reports ──
   d('reports.dashboard', 'Reports', "See today's dashboard"),
   d('reports.cashflow', 'Reports', "See the day's money (cashflow)"),
@@ -239,8 +240,8 @@ export const LATER_ROLE_KEYS: readonly { id: string; roles: Record<string, Grant
   {
     id: 'phase6',
     roles: {
-      'role-manager': only('shifts.view', 'shifts.edit', 'attendance.view', 'attendance.edit', 'attendance.approve', 'attendance.report'),
-      'role-cashier': only('attendance.view'),
+      'role-manager': only('shifts.view', 'shifts.edit', 'attendance.view', 'attendance.edit', 'attendance.approve', 'attendance.report', 'attendance.alerts'),
+      'role-cashier': only('attendance.view', 'attendance.alerts'),
     },
   },
 ];

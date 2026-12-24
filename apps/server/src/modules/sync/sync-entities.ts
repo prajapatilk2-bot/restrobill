@@ -93,6 +93,7 @@ const BASE_BUILDERS: Record<SyncEntityType, (db: Db, id: string) => Doc | null> 
   overtime: (db, id) => one(db, 'SELECT * FROM overtime WHERE id = ?', id) ?? null,
   leave_type: (db, id) => one(db, 'SELECT * FROM leave_types WHERE id = ?', id) ?? null,
   manual_attendance: (db, id) => one(db, 'SELECT * FROM manual_attendance WHERE id = ?', id) ?? null,
+  attendance_alert: (db, id) => one(db, 'SELECT * FROM attendance_alerts WHERE id = ?', id) ?? null,
 };
 
 export const DOC_BUILDERS: Record<string, (db: Db, id: string) => Doc | null> = {
@@ -124,6 +125,7 @@ const BACKFILL_SOURCES: { entity: SyncEntityType; table: string; idExpr: string 
   { entity: 'overtime', table: 'overtime', idExpr: 'id' },
   { entity: 'leave_type', table: 'leave_types', idExpr: 'id' },
   { entity: 'manual_attendance', table: 'manual_attendance', idExpr: 'id' },
+  { entity: 'attendance_alert', table: 'attendance_alerts', idExpr: 'id' },
 ];
 
 /** Enqueues every existing entity. Caller runs this inside a transaction. */

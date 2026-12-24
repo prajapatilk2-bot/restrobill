@@ -6,7 +6,7 @@ import { Perm, PermGuard } from '../access/perm.guard';
 import { AttendanceService } from './attendance.service';
 import type {
   ShiftTemplate, ShiftAssignment, Location, QRCode, Punch, Overtime,
-  LeaveType, ManualAttendance,
+  LeaveType, ManualAttendance, AttendanceAlert,
   ShiftType,
 } from '@restrobill/shared';
 import type { JwtPayload } from '../auth/auth.service';
@@ -72,6 +72,7 @@ export class AttendanceController {
       start_override: b['start_override'] ?? null,
       end_override: b['end_override'] ?? null,
       is_week_off: requireBodyBoolean(b['is_week_off'], false),
+      location_id: b['location_id'] ?? null,
     }, user.sub);
   }
 
@@ -226,5 +227,26 @@ export class AttendanceController {
       leave_type_id: b['leave_type_id'] ?? null,
       reason: b['reason'] ?? null,
     }, user.sub);
+  }
+
+  // ─── Attendance Alerts ──────────────────────────────────────────────────
+
+  @Get('alerts')
+  @Perm('attendance.alerts')
+  listAlerts(@Query('staff_id') staffId: string | undefined,
+    @Query('status') status: string | undefined) {
+    return this.att.listAlerts(staffId, status);
+  }
+
+  @Post('alerts/:id/respond')
+  @Perm('attendance.alerts')
+  respondToAlert(@Param('id') id: string, @Body() body: any, @CurrentUser() user: JwtPayload) {
+    const b = body as any;
+    return this.att.respondToAlert(
+      id,
+      b['resolution'] as 'punch_out' | 'official_work',
+      b['reason'] ?? null,
+      user.sub,
+    );
   }
 }

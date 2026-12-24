@@ -7,7 +7,7 @@ import { DatabaseService } from '../../database/database.service';
 import { EventsService } from '../events/events.service';
 import type {
   ShiftTemplate, ShiftAssignment, Location, QRCode, Punch, Overtime,
-  LeaveType, ManualAttendance,
+  LeaveType, ManualAttendance, AttendanceAlert,
 } from '@restrobill/shared';
 
 const UUID_RE = /^[0-9a-f-]{36}$/;
@@ -37,7 +37,7 @@ interface ShiftTemplateRow {
 interface ShiftAssignmentRow {
   id: string; staff_id: string; shift_template_id: string; date: string;
   start_override: string | null; end_override: string | null;
-  is_week_off: number;
+  is_week_off: number; location_id: string | null;
   created_at: string; updated_at: string; device_id: string;
 }
 
@@ -78,6 +78,14 @@ interface ManualAttendanceRow {
   type: string; leave_type_id: string | null;
   reason: string | null; created_by: string;
   created_at: string; updated_at: string; device_id: string;
+}
+
+interface AttendanceAlertRow {
+  id: string; staff_id: string; punch_id: string;
+  type: string; status: string;
+  resolution: string | null; reason: string | null;
+  created_at: string; resolved_at: string | null;
+  resolved_by: string | null; device_id: string;
 }
 
 interface SettingsRow {
@@ -172,18 +180,19 @@ export class AttendanceService {
   createAssignment(input: {
     staff_id: string; shift_template_id: string; date: string;
     start_override?: string | null; end_override?: string | null;
-    is_week_off?: boolean;
+    is_week_off?: boolean; location_id?: string | null;
   }, actorId: string): ShiftAssignment {
     requireUuid(input.staff_id, 'staff_id');
     requireUuid(input.shift_template_id, 'shift_template_id');
     requireString(input.date, 'date');
     const id = uid(); const ts = nowIso();
     this.db.raw.prepare(`
-      INSERT INTO shift_assignments(id,staff_id,shift_template_id,date,start_override,end_override,is_week_off,created_at,updated_at,device_id)
-      VALUES(?,?,?,?,?,?,?,?,?,?)`).run(
+      INSERT INTO shift_assignments(id,staff_id,shift_template_id,date,start_override,end_override,is_week_off,location_id,created_at,updated_at,device_id)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(
       id, input.staff_id, input.shift_template_id, input.date,
       input.start_override ?? null, input.end_override ?? null,
-      input.is_week_off ? 1 : 0, ts, ts, this.db.deviceId,
+      input.is_week_off ? 1 : 0, input.location_id ?? null,
+      ts, ts, this.db.deviceId,
     );
     return this.getAssignment(id);
   }
@@ -198,7 +207,7 @@ export class AttendanceService {
     return {
       id: r.id, staff_id: r.staff_id, shift_template_id: r.shift_template_id,
       date: r.date, start_override: r.start_override, end_override: r.end_override,
-      is_week_off: Boolean(r.is_week_off),
+      is_week_off: Boolean(r.is_week_off), location_id: r.location_id,
       created_at: r.created_at, updated_at: r.updated_at, deviceId: r.device_id,
     };
   }
@@ -351,6 +360,7 @@ export class AttendanceService {
     let qr: QRCodeRow | undefined;
     let loc: LocationRow | undefined;
     let distanceMeters: number | null = null;
+    let outsideRadius = false;
     const suspicionReasons: string[] = [];
 
     if (input.qr_token_hash) {
@@ -370,11 +380,7 @@ export class AttendanceService {
           input.latitude, input.longitude,
           loc.latitude, loc.longitude,
         );
-        if (distanceMeters > loc.radius_meters) {
-          throw new BadRequestException(
-            `You are ${Math.round(distanceMeters)} m from ${loc.name}, outside the ${loc.radius_meters} m check-in radius`
-          );
-        }
+        outsideRadius = distanceMeters > loc.radius_meters;
       } else if (this.getSettings().attendance_gps_required) {
         throw new BadRequestException('GPS location is required for check-in');
       }
@@ -398,6 +404,26 @@ export class AttendanceService {
     ).get(staffId, type) as { n: number };
     if (recent.n > 0) {
       throw new BadRequestException(`A ${type} punch was already recorded less than 5 minutes ago`);
+    }
+
+    // ─── Left-the-radius alert ────────────────────────────────────────────
+    // If the punch is outside the QR location's radius and the staff already
+    // has an active check-in (no matching check-out), raise an alert instead
+    // of rejecting. If there is no active check-in, reject as before.
+    let alertPunchId: string | null = null;
+    if (outsideRadius && loc) {
+      const activeCheckIn = this.db.raw.prepare<[string], { id: string } | undefined>(
+        `SELECT p.id FROM punches p
+         WHERE p.staff_id=? AND p.type='check_in'
+           AND NOT EXISTS (SELECT 1 FROM punches p2 WHERE p2.staff_id=p.staff_id AND p2.type='check_out' AND p2.created_at>p.created_at)
+         ORDER BY p.created_at DESC LIMIT 1`
+      ).get(staffId) as { id: string } | undefined;
+      if (!activeCheckIn) {
+        throw new BadRequestException(
+          `You are ${Math.round(distanceMeters ?? 0)} m from ${loc.name}, outside the ${loc.radius_meters} m check-in radius`
+        );
+      }
+      alertPunchId = activeCheckIn.id;
     }
 
     // ─── Suspicious: new device for this staff ──────────────────────────
@@ -436,6 +462,25 @@ export class AttendanceService {
       }
     }
 
+    // ─── Suspicious: far from roster (not near assigned shift location) ────
+    if (input.latitude != null && input.longitude != null) {
+      const roster = this.db.raw.prepare<[string, string], { latitude: number; longitude: number } | undefined>(
+        `SELECT l.latitude, l.longitude FROM shift_assignments sa
+         JOIN locations l ON l.id = sa.location_id
+         WHERE sa.staff_id=? AND sa.date=? AND sa.is_week_off=0
+         ORDER BY sa.date DESC LIMIT 1`
+      ).get(staffId, ts.slice(0, 10)) as { latitude: number; longitude: number } | undefined;
+      if (roster) {
+        const fromRoster = haversineMeters(
+          input.latitude, input.longitude,
+          roster.latitude, roster.longitude,
+        );
+        if (fromRoster > 500) {
+          suspicionReasons.push(`far from roster ${Math.round(fromRoster)} m`);
+        }
+      }
+    }
+
     const is_suspicious = suspicionReasons.length > 0 ? 1 : 0;
 
     this.db.raw.prepare(`
@@ -448,6 +493,15 @@ export class AttendanceService {
       is_suspicious,
       suspicionReasons.join('; ') || null,
     );
+
+    // ─── Left-the-radius alert ────────────────────────────────────────────
+    if (alertPunchId) {
+      this.db.raw.prepare(`
+        INSERT INTO attendance_alerts(id,staff_id,punch_id,type,status,resolution,reason,created_at,device_id)
+        VALUES(?,?,?,'outside_radius','pending',null,null,?,?)`).run(
+        uid(), staffId, alertPunchId, ts, deviceId,
+      );
+    }
 
     // log device, accuracy, time
     this.logger.log(
@@ -660,5 +714,95 @@ export class AttendanceService {
       created_by: r.created_by, created_at: r.created_at,
       updated_at: r.updated_at, deviceId: r.device_id,
     };
+  }
+
+  // ─── Attendance Alerts ──────────────────────────────────────────────────
+
+  listAlerts(staffId?: string, status?: string): AttendanceAlert[] {
+    let sql = 'SELECT * FROM attendance_alerts WHERE 1=1'; const params: unknown[] = [];
+    if (staffId) { sql += ' AND staff_id=?'; params.push(staffId); }
+    if (status) { sql += ' AND status=?'; params.push(status); }
+    sql += ' ORDER BY created_at DESC';
+    const stmt = this.db.raw.prepare(sql) as any;
+    return stmt.all(...(params as any[])).map((r: AttendanceAlertRow) => this.mapAlert(r));
+  }
+
+  private getAlert(id: string): AttendanceAlert {
+    const r = this.db.raw.prepare<[string], AttendanceAlertRow>('SELECT * FROM attendance_alerts WHERE id=?').get(id) as AttendanceAlertRow | undefined;
+    if (!r) throw new NotFoundException(`Attendance alert ${id} not found`);
+    return this.mapAlert(r);
+  }
+
+  private mapAlert(r: AttendanceAlertRow): AttendanceAlert {
+    return {
+      id: r.id, staff_id: r.staff_id, punch_id: r.punch_id,
+      type: r.type as 'outside_radius',
+      status: r.status as 'pending' | 'resolved',
+      resolution: r.resolution as 'punch_out' | 'official_work' | null,
+      reason: r.reason,
+      created_at: r.created_at,
+      resolved_at: r.resolved_at,
+      resolved_by: r.resolved_by,
+      deviceId: r.device_id,
+    };
+  }
+
+  /**
+   * Respond to an attendance alert.
+   *   resolution='punch_out'   → resolved immediately, no approval needed
+   *   resolution='official_work'
+   *     • actor is the staff member → status stays 'pending', needs admin approval
+   *     • actor is an admin         → status='resolved', final
+   */
+  respondToAlert(id: string, resolution: 'punch_out' | 'official_work', reason: string | null, actorId: string): AttendanceAlert {
+    const alert = this.getAlert(id);
+    if (alert.status !== 'pending') throw new BadRequestException('Alert already resolved');
+
+    // actor is the staff member the alert belongs to?
+    const isStaffMember = alert.staff_id === actorId;
+    // actor is an admin user (role === 'admin' means owner)?
+    const actor = this.db.raw.prepare<[string], { role: string; role_id: string } | undefined>(
+      'SELECT role, role_id FROM users WHERE id=?'
+    ).get(actorId) as { role: string; role_id: string } | undefined;
+    const isAdmin = actor && (actor.role === 'admin' || actor.role_id === 'role-owner');
+
+    const now = nowIso();
+    let status: 'pending' | 'resolved';
+
+    if (resolution === 'punch_out') {
+      status = 'resolved';
+    } else if (resolution === 'official_work') {
+      if (isAdmin) {
+        status = 'resolved'; // admin decision is final
+      } else if (isStaffMember) {
+        status = 'pending'; // staff request needs admin approval
+      } else {
+        throw new ForbiddenException('Only the staff member or an admin can resolve this alert');
+      }
+    } else {
+      throw new BadRequestException('Invalid resolution');
+    }
+
+    this.db.raw.prepare(`
+      UPDATE attendance_alerts
+      SET status=?, resolution=?, reason=COALESCE(?, reason), resolved_at=?, resolved_by=?, device_id=?
+      WHERE id=?`
+    ).run(status, resolution, reason, status === 'resolved' ? now : null, actorId, this.db.deviceId, id);
+
+    // audit line
+    this.db.raw.prepare(`
+      INSERT INTO audit_log(id,at,user_id,action,entity,entity_id,summary,before_json,after_json,reason,device_id)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(
+      uid(), now, actorId,
+      'attendance_alert.respond',
+      'attendance_alert', id,
+      `Alert ${id} resolved as ${resolution} (${status})`,
+      JSON.stringify({ status: alert.status, resolution: alert.resolution, reason: alert.reason }),
+      JSON.stringify({ status, resolution, reason }),
+      reason ?? null,
+      this.db.deviceId,
+    );
+
+    return this.getAlert(id);
   }
 }

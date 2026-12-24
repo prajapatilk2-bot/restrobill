@@ -90,6 +90,7 @@ const BASE_SPECS: Record<SyncEntityType, EntitySpec> = {
   overtime: { table: 'overtime', idColumn: 'id' },
   leave_type: { table: 'leave_types', idColumn: 'id' },
   manual_attendance: { table: 'manual_attendance', idColumn: 'id' },
+  attendance_alert: { table: 'attendance_alerts', idColumn: 'id' },
 };
 
 export const ENTITY_SPECS: Record<string, EntitySpec> = {
