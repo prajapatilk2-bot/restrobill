@@ -4,7 +4,7 @@ import {
 import { JwtAuthGuard, CurrentUser } from '../auth/guards';
 import { Perm, PermGuard } from '../access/perm.guard';
 import { AggregatorService } from './aggregator.service';
-import type { AggregatorChannelType } from '@restrobill/shared';
+import type { AggregatorChannelType, AggregatorOrderStatus } from '@restrobill/shared';
 import type { JwtPayload } from '../auth/auth.service';
 
 function requireBodyString(v: unknown, def: string): string {
@@ -115,5 +115,47 @@ export class AggregatorController {
   cancelOrder(@Param('id') id: string, @Body() body: any, @CurrentUser() user: JwtPayload) {
     const b = body as any;
     return this.agg.cancelOrder(id, b['reason'] ?? null, user.sub);
+  }
+
+  // ─── Menu channel availability ────────────────────────────────────────────
+
+  @Get('menu-availability')
+  @Perm('aggregator.view')
+  listMenuAvailability(@Query('menu_item_id') menuItemId: string | undefined) {
+    return this.agg.listMenuChannelAvailability(menuItemId);
+  }
+
+  @Post('menu-availability')
+  @Perm('aggregator.edit')
+  setMenuAvailability(@Body() body: any, @CurrentUser() user: JwtPayload) {
+    const b = body as any;
+    try {
+      return this.agg.setMenuChannelAvailability(
+        b['menu_item_id'],
+        b['channel'] as AggregatorChannelType,
+        b['is_available'],
+        user.sub,
+      );
+    } catch (e: any) {
+      throw new BadRequestException(e.message || 'Unknown error');
+    }
+  }
+
+  // ─── Kitchen section assignment ───────────────────────────────────────────
+
+  @Post('orders/:id/kitchen-section')
+  @Perm('aggregator.order_manage')
+  assignKitchenSection(@Param('id') id: string, @Body() body: any, @CurrentUser() user: JwtPayload) {
+    const b = body as any;
+    return this.agg.assignKitchenSection(id, b['section'] ?? null, user.sub);
+  }
+
+  // ─── Order status sync ────────────────────────────────────────────────────
+
+  @Post('orders/:id/status')
+  @Perm('aggregator.order_manage')
+  updateOrderStatus(@Param('id') id: string, @Body() body: any, @CurrentUser() user: JwtPayload) {
+    const b = body as any;
+    return this.agg.updateOrderStatus(id, b['status'] as AggregatorOrderStatus, user.sub);
   }
 }

@@ -37,6 +37,7 @@ import PrinterSetupPage from './pages/PrinterSetup';
 import PrinterHelpPage from './pages/PrinterHelp';
 import InventoryPage from './pages/Inventory';
 import AttendancePage from './pages/Attendance';
+import AggregatorPage from './pages/Aggregator';
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5000 } } });
 
@@ -71,6 +72,7 @@ function Layout() {
     { to: '/admin/cloud',     label: '☁️ Cloud Sync', perm: 'settings.cloud' },
     { to: '/admin/inventory', label: '📦 Inventory',  perm: 'inventory.view' },
     { to: '/admin/attendance', label: '⏱️ Attendance', perm: 'attendance.view' },
+    { to: '/admin/aggregator', label: '📦 Aggregator', perm: 'aggregator.view' },
   ].filter((l) => (l.perm === 'reports.any' ? REPORT_PERMS.some((k) => can(k)) : can(l.perm)));
   if (!can('admin.open')) {
     return (
@@ -129,6 +131,7 @@ function Layout() {
           <Route path="cloud"     element={<CloudSyncPage />} />
           <Route path="inventory" element={<InventoryPage />} />
           <Route path="attendance" element={<AttendancePage />} />
+          <Route path="aggregator" element={<AggregatorPage />} />
           <Route path="*"         element={<Navigate to={links[0]?.to ?? 'dashboard'} replace />} />
         </Routes>
       </main>

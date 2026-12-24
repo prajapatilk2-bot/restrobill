@@ -9,7 +9,7 @@ import { MenuService } from '../menu/menu.service';
 import type {
   AggregatorChannel, AggregatorOrder, AggregatorOrderItem,
   AggregatorChannelType, AggregatorOrderStatus, AggregatorEventType,
-  IntegrationEvent,
+  IntegrationEvent, MenuChannelAvailability,
 } from '@restrobill/shared';
 
 const UUID_RE = /^[0-9a-f-]{36}$/;
@@ -50,6 +50,11 @@ interface IntegrationEventRow {
   id: string; channel: string; event_type: string;
   channel_order_id: string; payload: string;
   processed: number; created_at: string; device_id: string;
+}
+
+interface MenuChannelAvailabilityRow {
+  menu_item_id: string; channel: string;
+  is_available: number; updated_at: string; device_id: string;
 }
 
 /** How long (ms) an aggregator order waits before being considered stale for auto-cancellation. */
@@ -244,8 +249,8 @@ export class AggregatorService {
     const customerName = requireString(payload?.customer_name ?? payload?.customer?.name, 'customer_name');
     const customerMobile = requireString(payload?.customer_mobile ?? payload?.customer?.mobile ?? payload?.customer?.phone, 'customer_mobile');
     const deliveryAddress = requireString(payload?.delivery_address ?? payload?.address, 'delivery_address');
-    const deliveryPerson = payload?.delivery_person ?? payload?.delivery_agent?.name ?? null;
-    const pickupDestination = payload?.pickup_destination ?? payload?.pickup_location ?? null;
+    const deliveryPerson = payload?.delivery_person ?? payload?.delivery_agent?.name ?? '';
+    const pickupDestination = payload?.pickup_destination ?? payload?.pickup_location ?? '';
     const items: any[] = Array.isArray(payload?.items) ? payload.items : [];
     if (items.length === 0) throw new BadRequestException('Aggregator order must have at least one item');
 
@@ -301,6 +306,10 @@ export class AggregatorService {
 
     const idempotencyKey = `agg_${channel}_${channelOrderId}`;
 
+    // Determine if this channel routes directly to kitchen (bypass POS)
+    const directToKitchen = ch?.direct_to_kitchen ?? false;
+    const initialStatus = directToKitchen ? 'accepted' : 'received';
+
     let aggId = '';
     let internalOrderId: string | undefined;
     this.db.transaction(() => {
@@ -312,7 +321,7 @@ export class AggregatorService {
           total_amount,channel_order_data,created_at,updated_at,device_id)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         aggId, channelOrderId, channel, customerName, customerMobile,
-        deliveryAddress, deliveryPerson, pickupDestination, 'aggregator', 'received',
+        deliveryAddress, deliveryPerson, pickupDestination, 'aggregator', initialStatus,
         '', totalAmount, JSON.stringify(payload ?? {}),
         ts, ts, this.db.deviceId,
       );
@@ -325,6 +334,7 @@ export class AggregatorService {
         channelOrderId, channel, customerName, customerMobile,
         deliveryAddress, deliveryPerson, pickupDestination,
         items: resolvedItems, totalAmount, idempotencyKey, ts,
+        direct_to_kitchen: directToKitchen,
       });
     });
 
@@ -348,6 +358,7 @@ export class AggregatorService {
       cgstRate: number; sgstRate: number; course?: number;
       addons?: { addonId: string; addonName: string; addonPrice: number; quantity: number }[]; }[];
     totalAmount: number; idempotencyKey: string; ts: string;
+    direct_to_kitchen?: boolean;
   }): string {
     const orderId = uid();
 
@@ -357,11 +368,14 @@ export class AggregatorService {
     ).get() as { id: string } | undefined;
     if (!responsibleUser) throw new BadRequestException('No admin user found for aggregator order');
 
+    // Internal orders always start as 'placed'; aggregator order status is tracked separately
+    const orderStatus = 'placed';
+
     this.db.raw.prepare(`
       INSERT INTO orders(id,table_id,order_type,status,waiter_user_id,
         customer_name,customer_mobile,idempotency_key,notes,covers,created_at,updated_at,device_id)
-       VALUES(?,NULL,'takeaway','placed',?,?,?,?,?,?,?,?,?)`).run(
-      orderId, responsibleUser.id, input.customerName, input.customerMobile, input.idempotencyKey,
+       VALUES(?,NULL,'takeaway',?,?,?,?,?,?,?,?,?,?)`).run(
+      orderId, orderStatus, responsibleUser.id, input.customerName, input.customerMobile, input.idempotencyKey,
       `Aggregator order (${input.channel}: ${input.channelOrderId})\nDelivery: ${input.deliveryAddress}`,
       1, input.ts, input.ts, this.db.deviceId,
     );
@@ -479,6 +493,110 @@ export class AggregatorService {
       processed: Boolean(r.processed),
       created_at: r.created_at, deviceId: r.device_id,
     };
+  }
+
+  // ─── Menu channel availability ────────────────────────────────────────────
+
+  listMenuChannelAvailability(menuItemId?: string): MenuChannelAvailability[] {
+    let sql = 'SELECT * FROM menu_channel_availability WHERE 1=1'; const params: unknown[] = [];
+    if (menuItemId) { sql += ' AND menu_item_id=?'; params.push(menuItemId); }
+    sql += ' ORDER BY menu_item_id, channel';
+    const rows = this.db.raw.prepare(sql) as any;
+    return (rows.all(...params) as MenuChannelAvailabilityRow[]).map(r => this.mapMenuChannelAvailability(r));
+  }
+
+  setMenuChannelAvailability(menuItemId: string, channel: AggregatorChannelType, isAvailable: boolean, actorId: string): MenuChannelAvailability {
+    const existing = this.db.raw.prepare<[string, string], { menu_item_id: string }>(
+      'SELECT menu_item_id FROM menu_channel_availability WHERE menu_item_id=? AND channel=?'
+    ).get(menuItemId, channel) as { menu_item_id: string } | undefined;
+    const ts = nowIso();
+
+    if (existing) {
+      this.db.raw.prepare(`
+        UPDATE menu_channel_availability SET is_available=?, updated_at=?, device_id=? WHERE menu_item_id=? AND channel=?`
+      ).run(isAvailable ? 1 : 0, ts, this.db.deviceId, menuItemId, channel);
+    } else {
+      this.db.raw.prepare(`
+        INSERT INTO menu_channel_availability(menu_item_id, channel, is_available, updated_at, device_id)
+        VALUES(?,?,?,?,?)`).run(
+        menuItemId, channel, isAvailable ? 1 : 0, ts, this.db.deviceId,
+      );
+    }
+
+    this.writeAudit('menu_channel_availability.update', menuItemId, actorId,
+      `Menu item availability for ${channel} set to ${isAvailable ? 'available' : 'unavailable'}`,
+      null,
+      JSON.stringify({ channel, is_available: isAvailable }),
+    );
+
+    return this.getMenuChannelAvailability(menuItemId, channel);
+  }
+
+  getMenuChannelAvailability(menuItemId: string, channel: AggregatorChannelType): MenuChannelAvailability {
+    const r = this.db.raw.prepare<[string, string], MenuChannelAvailabilityRow>(
+      'SELECT * FROM menu_channel_availability WHERE menu_item_id=? AND channel=?'
+    ).get(menuItemId, channel) as MenuChannelAvailabilityRow | undefined;
+    if (!r) {
+      return { menu_item_id: menuItemId, channel, is_available: true, updated_at: '', deviceId: '' };
+    }
+    return this.mapMenuChannelAvailability(r);
+  }
+
+  private mapMenuChannelAvailability(r: MenuChannelAvailabilityRow): MenuChannelAvailability {
+    return {
+      menu_item_id: r.menu_item_id, channel: r.channel as AggregatorChannelType,
+      is_available: Boolean(r.is_available),
+      updated_at: r.updated_at, deviceId: r.device_id,
+    };
+  }
+
+  // ─── Kitchen section assignment ───────────────────────────────────────────
+
+  assignKitchenSection(aggregatorOrderId: string, section: string | null, actorId: string): AggregatorOrder {
+    const order = this.getAggregatorOrder(aggregatorOrderId);
+    this.db.raw.prepare(`UPDATE aggregator_orders SET assigned_kitchen_section=?, updated_at=? WHERE id=?`).run(section ?? '', nowIso(), aggregatorOrderId);
+    this.writeAudit('aggregator_order.assign_section', aggregatorOrderId, actorId,
+      `Kitchen section for order ${order.channel_order_id} set to ${section ?? 'none'}`,
+      JSON.stringify({ assigned_kitchen_section: order.assigned_kitchen_section }),
+      JSON.stringify({ assigned_kitchen_section: section }),
+    );
+    return this.getAggregatorOrder(aggregatorOrderId);
+  }
+
+  // ─── Order status sync ────────────────────────────────────────────────────
+
+  updateOrderStatus(id: string, status: AggregatorOrderStatus, actorId: string): AggregatorOrder {
+    const order = this.getAggregatorOrder(id);
+    if (order.status === status) throw new BadRequestException(`Order is already ${status}`);
+    if (order.status === 'cancelled' || order.status === 'delivered') throw new BadRequestException(`Cannot change status of ${order.status} order`);
+
+    this.db.raw.prepare(`UPDATE aggregator_orders SET status=?, updated_at=? WHERE id=?`).run(status, nowIso(), id);
+    this.writeAudit('aggregator_order.status_update', id, actorId,
+      `Order ${order.channel_order_id} status changed to ${status}`,
+      JSON.stringify({ status: order.status }),
+      JSON.stringify({ status }),
+    );
+
+    // sync back to channel via webhook
+    this.syncStatusToChannel(order.channel, order.channel_order_id, status);
+
+    return this.getAggregatorOrder(id);
+  }
+
+  private syncStatusToChannel(channel: AggregatorChannelType, channelOrderId: string, status: AggregatorOrderStatus): void {
+    const ch = this.getChannelByChannel(channel);
+    if (!ch || !ch.webhook_url) return; // no webhook configured, mark as manual update
+
+    // In a real implementation, this would POST to the channel's webhook URL
+    // with the updated status. For now, we record the sync intent as an event.
+    const eventId = uid(); const ts = nowIso();
+    this.db.raw.prepare(`
+      INSERT INTO integration_events(id,channel,event_type,channel_order_id,payload,processed,created_at,device_id)
+      VALUES(?,?,?,'order_status_updated',?,0,?,?)`).run(
+      eventId, channel, channelOrderId, JSON.stringify({ status }), ts, this.db.deviceId,
+    );
+
+    this.logger.log(`Sync status to ${channel}: ${channelOrderId} -> ${status} (webhook: ${ch.webhook_url})`);
   }
 
   // ─── helpers ──────────────────────────────────────────────────────────────
