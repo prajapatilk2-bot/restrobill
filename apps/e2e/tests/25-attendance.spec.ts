@@ -62,14 +62,14 @@ test('attendance admin screens: locations, shifts, QR codes, settings, manual at
   await page.getByRole('button', { name: '+ Generate QR Code' }).click();
   await page.getByLabel('QR code name').fill('Entrance QR 1');
   await page.locator('[data-testid="generate-qr-button"]').click();
-  await expect(page.getByText('QR code created')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('QR code created').first()).toBeVisible({ timeout: 15_000 });
   await page.waitForTimeout(500);
 
   // Second QR code
   await page.getByRole('button', { name: '+ Generate QR Code' }).click();
   await page.getByLabel('QR code name').fill('Entrance QR 2');
   await page.locator('[data-testid="generate-qr-button"]').click();
-  await expect(page.getByText('QR code created')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('QR code created').first()).toBeVisible({ timeout: 15_000 });
   await page.waitForTimeout(500);
 
   // Revoke the first QR code
