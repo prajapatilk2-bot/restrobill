@@ -308,7 +308,7 @@ function QRCodesCard({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
           <Input label="QR code name" value={form.name} onChange={(e) => setForm({...form, name: e.target.value})} />
           <Input label="Location (optional)" value={form.location_id ?? ''} onChange={(e) => setForm({...form, location_id: e.target.value || null})} />
           <p className="text-xs text-gray-500">Scan this QR from the staff phone to check in/out at this location.</p>
-          <Button className="w-full" onClick={() => create.mutate()} loading={create.isPending}>Generate QR code</Button>
+          <Button className="w-full" data-testid="generate-qr-button" onClick={() => create.mutate()} loading={create.isPending}>Generate QR code</Button>
         </div>
       </Modal>
     </div>
