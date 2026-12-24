@@ -92,14 +92,19 @@ test('inventory: item, supplier, purchase, recipe, waiter order, stock down/up, 
   await expect(page.getByText('Recipe created')).toBeVisible({ timeout: 15_000 });
   await page.waitForTimeout(500);
 
-  // ── Create tables ──
+  // ── Ensure tables exist (created by test 01 if running in CI, or create them here) ──
   await page.getByRole('link', { name: /🪑 Tables/ }).click();
   await expect(page.getByRole('heading', { name: /Tables/ })).toBeVisible();
-  await page.getByRole('button', { name: 'Bulk Create' }).click();
-  await page.getByLabel('Number of tables').fill('4');
-  await page.getByRole('button', { name: 'Create 4 tables' }).click();
-  // Verify tables were created via screen elements (not toast, which can be flaky)
-  await expect(page.getByRole('heading', { name: /Tables \(4\)/ })).toBeVisible({ timeout: 10_000 });
+  if (!(await page.getByText('T1', { exact: true }).isVisible())) {
+    await page.getByRole('button', { name: 'Bulk Create' }).click();
+    await page.getByLabel('Number of tables').fill('4');
+    await page.getByRole('button', { name: 'Create 4 tables' }).click();
+    await expect(page.getByRole('heading', { name: /Tables \(4\)/ })).toBeVisible({ timeout: 10_000 });
+  }
+  await expect(page.getByText('T1', { exact: true })).toBeVisible();
+  await expect(page.getByText('T2', { exact: true })).toBeVisible();
+  await expect(page.getByText('T3', { exact: true })).toBeVisible();
+  await expect(page.getByText('T4', { exact: true })).toBeVisible();
   await page.waitForTimeout(500);
 
   // ── Create a waiter and a cashier ──
