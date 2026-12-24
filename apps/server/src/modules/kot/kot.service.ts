@@ -69,9 +69,13 @@ export class KotService implements OnModuleInit {
 
   private async onOrderPlaced(event: DomainEvent<OrderPlacedPayload>): Promise<void> {
     const { orderId } = event.payload;
-    const items = this.getActiveItemIds(orderId);
-    if (items.length === 0) return;
-    await this.createKot(orderId, items, false);
+    try {
+      const items = this.getActiveItemIds(orderId);
+      if (items.length === 0) return;
+      await this.createKot(orderId, items, false);
+    } catch (err) {
+      this.logger.error(`KOT creation failed for order ${orderId}: ${(err as Error).message}`);
+    }
   }
 
   private async onItemsAdded(event: DomainEvent<OrderItemAddedPayload>): Promise<void> {
@@ -152,10 +156,13 @@ export class KotService implements OnModuleInit {
     const ticket = this.getKot(kotId);
 
     // Print: one ticket per printer. Lines of a menu category that belongs to a station go to that station's printer.
-    const printJobId = await this.queuePrints(ticket, false);
+    // Fire-and-forget the print queueing so that the KOT creation and stock deduction are not blocked by printer issues.
+    this.queuePrints(ticket, false).catch((err) => {
+      this.logger.error(`Failed to queue print for KOT ${kotId}: ${(err as Error).message}`);
+    });
     this.db.raw.prepare(`UPDATE kots SET printed_at=? WHERE id=?`).run(now, kotId);
 
-    this.events.emit('kot.created', { kotId, orderId, isCancel, printJobId });
+    this.events.emit('kot.created', { kotId, orderId, isCancel, printJobId: '' });
     this.logger.log(`KOT ${kotNumber} created for order ${orderId} (cancel=${isCancel})`);
 
     return ticket;

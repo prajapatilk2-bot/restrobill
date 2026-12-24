@@ -1,8 +1,9 @@
 /**
  * Inventory through the Admin screens, on a brand-new EMPTY data folder.
  * Covers: enable the module, add a stock item, add a supplier, record a purchase (GRN),
- * create a menu item, create a recipe, reduce stock via adjustment, add stock back,
- * see movements in the ledger, see the low-stock alert, open the day-end inventory report.
+ * create a menu item, create a recipe, waiter takes an order (stock goes down via KOT),
+ * cashier cancels the item (stock comes back via return movement), see movements in the
+ * ledger, see the low-stock alert, open the day-end inventory report.
  *
  * Depends on the first-run wizard (00-first-run-wizard.spec.ts) which creates the admin
  * user (Admin / 482115) on the empty folder. Run both specs together.
@@ -12,11 +13,11 @@ import { login } from '../support/helpers';
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeEach(async ({ page, request }) => {
+test.beforeEach(async ({ page }) => {
   await login(page, 'admin', 'Admin', '482115');
 });
 
-test('inventory: item, supplier, purchase, recipe, stock down/up, low-stock, day-end report', async ({ page, request }) => {
+test('inventory: item, supplier, purchase, recipe, waiter order, stock down/up, low-stock, day-end report', async ({ page }) => {
   await page.goto('/admin/inventory');
   await expect(page.getByRole('heading', { name: 'Inventory' })).toBeVisible();
 
@@ -39,6 +40,12 @@ test('inventory: item, supplier, purchase, recipe, stock down/up, low-stock, day
   await page.getByRole('button', { name: 'Create item' }).click();
   await expect(page.getByText('Item created')).toBeVisible();
   await page.waitForTimeout(500);
+
+  // ── Get stock item ID for API checks ──
+  const token = await page.evaluate(() => localStorage.getItem('token'));
+  const itemsRes = await page.request.get('/api/inventory/items', { headers: { Authorization: `Bearer ${token}` } });
+  const itemsJson = await itemsRes.json();
+  const itemId = itemsJson.find((i: any) => i.name === 'Test Atta').id;
 
   // ── Add a supplier ──
   await page.getByRole('button', { name: 'Suppliers' }).click();
@@ -84,56 +91,92 @@ test('inventory: item, supplier, purchase, recipe, stock down/up, low-stock, day
   await page.locator('select').first().selectOption({ label: 'Atta Dish' });
   await page.locator('select').nth(1).selectOption({ label: 'Test Atta' });
   await page.getByLabel('Qty').fill('1');
+  await page.locator('select').nth(2).selectOption('kg');
   await page.getByRole('button', { name: 'Create recipe' }).click();
   await expect(page.getByText('Recipe created')).toBeVisible({ timeout: 15_000 });
   await page.waitForTimeout(500);
 
-  // ── Get auth token and item ID for API calls ──
-  const token = await page.evaluate(() => localStorage.getItem('token'));
-  const items = await request.get('/api/inventory/items', { headers: { Authorization: `Bearer ${token}` } });
-  const itemsJson = await items.json();
-  const attaItem = itemsJson.find((i: any) => i.name === 'Test Atta');
+  // ── Create tables ──
+  await page.getByRole('link', { name: /🪑 Tables/ }).click();
+  await page.getByRole('button', { name: 'Bulk Create' }).click();
+  await page.getByLabel('Number of tables').fill('4');
+  await page.getByRole('button', { name: 'Create 4 tables' }).click();
+  await expect(page.getByText('Created 4 tables')).toBeVisible();
+  await page.waitForTimeout(500);
 
-  // ── Reduce stock via adjustment (simulates waiter order deduction) ──
-  await request.post('/api/inventory/adjustments', {
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    data: {
-      inventoryItemId: attaItem.id,
-      quantity: 1,
-      unit: 'kg',
-      reason: 'Waiter order: Atta Dish x1',
-      type: 'reduce',
-    },
-  });
+  // ── Create a waiter and a cashier ──
+  await page.getByRole('link', { name: /👤 Staff/ }).click();
+  await page.getByRole('button', { name: '+ Add Staff' }).click();
+  await page.getByLabel('Staff name').fill('Ravi');
+  await page.getByLabel('Staff role').selectOption({ label: 'Waiter' });
+  await page.getByLabel('Staff PIN').fill('111111');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(page.getByText('Staff created')).toBeVisible();
+  await page.waitForTimeout(500);
+  await page.getByRole('button', { name: '+ Add Staff' }).click();
+  await page.getByLabel('Staff name').fill('Meena');
+  await page.getByLabel('Staff role').selectOption({ label: 'Cashier' });
+  await page.getByLabel('Staff PIN').fill('222222');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(page.getByText('Staff created')).toBeVisible();
+  await page.waitForTimeout(500);
 
-  // ── Stock went down: adjustment movement in the ledger ──
+  // ── Waiter logs in and places an order for 1 Atta Dish ──
+  await page.evaluate(() => localStorage.clear());
+  await login(page, 'waiter', 'Ravi', '111111');
+  await page.getByRole('button', { name: /^T1\b/ }).click();
+  await page.waitForTimeout(500);
+  await page.locator('div.bg-white.border.rounded-lg').filter({ hasText: 'Atta Dish' }).first().getByRole('button', { name: 'ADD' }).click();
+  await page.getByRole('button', { name: /^Send Order/ }).click();
+  await expect(page.getByText('Order sent to kitchen!')).toBeVisible();
+  await page.waitForTimeout(8000); // allow KOT creation + stock deduction to complete
+
+  // Debug: check KOT and stock via API
+  const tok = await page.evaluate(() => localStorage.getItem('token'));
+  const kotsRes = await page.request.get('/api/kots', { headers: { Authorization: `Bearer ${tok}` } });
+  const kotsData = await kotsRes.json();
+  console.log('KOTs after order:', JSON.stringify(kotsData, null, 2));
+  const stockRes = await page.request.get(`/api/inventory/stock?item=${itemId}`, { headers: { Authorization: `Bearer ${tok}` } });
+  const stockData = await stockRes.json();
+  console.log('Stock after order:', stockData.quantity, stockData.unit);
+
+  // ── Stock went down: usage movement in the ledger ──
+  await page.evaluate(() => localStorage.clear());
+  await login(page, 'admin', 'Admin', '482115');
   await page.goto('/admin/inventory');
   await page.getByRole('button', { name: 'Stock movements' }).click();
   await expect(page.getByRole('heading', { name: 'Stock movements' })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'Test Atta', exact: true }).first()).toBeVisible();
-  await expect(page.getByRole('cell', { name: 'adjustment', exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'usage', exact: true }).first()).toBeVisible();
 
-  // ── Add stock back via adjustment (simulates cancel/restore) ──
-  await request.post('/api/inventory/adjustments', {
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    data: {
-      inventoryItemId: attaItem.id,
-      quantity: 1,
-      unit: 'kg',
-      reason: 'Cancelled order: Atta Dish x1',
-      type: 'add',
-    },
-  });
+  // ── Cancel brings it back: cancel the item via POS ──
+  await page.evaluate(() => localStorage.clear());
+  await login(page, 'pos', 'Meena', '222222');
+  await page.getByText('T1', { exact: true }).first().click();
+  await page.waitForTimeout(1000);
+  // Open the Orders tab and cancel the Atta Dish item
+  await page.getByRole('button', { name: /Order/ }).click();
+  await page.waitForTimeout(500);
+  await page.getByRole('button', { name: /Cancel item/ }).first().click();
+  await page.waitForTimeout(500);
+  await page.getByTestId('cancel-reason-pick').click();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Yes, cancel' }).click();
+  await page.waitForTimeout(500);
 
-  // ── Stock came back: add movement in the ledger ──
+  // ── Stock came back: return movement in the ledger ──
+  await page.evaluate(() => localStorage.clear());
+  await login(page, 'admin', 'Admin', '482115');
+  await page.goto('/admin/inventory');
   await page.getByRole('button', { name: 'Stock movements' }).click();
   await expect(page.getByRole('heading', { name: 'Stock movements' })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'Test Atta', exact: true }).first()).toBeVisible();
-  await expect(page.getByRole('cell', { name: 'adjustment', exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'return', exact: true })).toBeVisible();
 
   // ── Low-stock alert visible ──
   await page.getByRole('button', { name: 'Stock items' }).click();
-  await expect(page.getByRole('cell', { name: 'Test Atta', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Test Atta', exact: true }).first()).toBeVisible();
 
   // ── Day-end inventory report ──
   await page.getByRole('button', { name: 'Day-end report' }).click();

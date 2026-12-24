@@ -203,88 +203,113 @@ export class InventoryService implements OnModuleInit {
     return Number(row?.n ?? 0) > 0;
   }
 
-  /** Resolve the actor who triggered a KOT/bill event, falling back to null when unknown. */
-  private actorFor(orderId: string | undefined): string | null {
-    if (!orderId) return null;
-    const row = this.db.raw.prepare<[string], { waiter_user_id: string }>('SELECT waiter_user_id FROM orders WHERE id=?').get(orderId);
-    return row?.waiter_user_id ?? null;
+  /** Resolve the actor who triggered a KOT/bill event, falling back to any active user when unknown. */
+  private actorFor(orderId: string | undefined): string {
+    if (!orderId) {
+      const row = this.db.raw.prepare<[], { id: string }>('SELECT id FROM users WHERE is_active=1 LIMIT 1').get();
+      return row?.id ?? '';
+    }
+    const row = this.db.raw.prepare<[string], { waiter_user_id: string | null }>('SELECT waiter_user_id FROM orders WHERE id=?').get(orderId);
+    return row?.waiter_user_id ?? this.db.raw.prepare<[], { id: string }>('SELECT id FROM users WHERE is_active=1 LIMIT 1').get()?.id ?? '';
   }
 
   // ─── Event hooks: KOT / billing → stock deduction ─────────────────────────
 
   private onKotCreated(e: DomainEvent<KotCreatedPayload>): void {
-    const { kotId, isCancel, orderId } = e.payload;
-    if (isCancel) return; // a cancel KOT removes items, it does not consume stock
-    if (this.timing() !== 'at_kot') return;
-    if (this.alreadyDeducted('kot', kotId)) return;
-    const items = this.db.raw.prepare<[string], any>(`
-      SELECT oi.menu_item_id AS menuItemId, oi.variant_id AS variantId, oi.quantity
-      FROM kot_items ki JOIN order_items oi ON oi.id = ki.order_item_id WHERE ki.kot_id = ?
-    `).all(kotId);
-    const consumptions = this.planDeduction(
-      items.map((i: any) => ({ menuItemId: i.menuItemId, variantId: i.variantId, quantity: i.quantity })),
-      this.defaultDeductionMode(),
-    );
-    this.deductStock(consumptions, 'kot', kotId, this.actorFor(orderId)!, null);
+    try {
+      const { kotId, isCancel, orderId } = e.payload;
+      if (isCancel) return; // a cancel KOT removes items, it does not consume stock
+      if (this.timing() !== 'at_kot') return;
+      if (this.alreadyDeducted('kot', kotId)) return;
+      const items = this.db.raw.prepare<[string], any>(`
+        SELECT oi.menu_item_id AS menuItemId, oi.variant_id AS variantId, oi.quantity
+        FROM kot_items ki JOIN order_items oi ON oi.id = ki.order_item_id WHERE ki.kot_id = ?
+      `).all(kotId);
+      if (items.length === 0) return;
+      const consumptions = this.planDeduction(
+        items.map((i: any) => ({ menuItemId: i.menuItemId, variantId: i.variantId, quantity: i.quantity })),
+        this.defaultDeductionMode(),
+      );
+      if (consumptions.length === 0) return;
+      this.deductStock(consumptions, 'kot', kotId, this.actorFor(orderId), null);
+    } catch (err) {
+      this.logger.error(`Stock deduction failed for KOT ${e.payload.kotId}: ${(err as Error).message}`);
+    }
   }
 
   private onBillFinalized(e: DomainEvent<BillFinalizedPayload>): void {
-    const { billId } = e.payload;
-    if (this.timing() !== 'at_bill') return;
-    if (this.alreadyDeducted('bill', billId)) return;
-    const items = this.db.raw.prepare<[string], any>(`
-      SELECT menu_item_id AS menuItemId, NULL AS variantId, quantity FROM bill_items WHERE bill_id = ?
-    `).all(billId);
-    const consumptions = this.planDeduction(
-      items.map((i: any) => ({ menuItemId: i.menuItemId, variantId: null, quantity: i.quantity })),
-      this.defaultDeductionMode(),
-    );
-    const row = this.db.raw.prepare<[string], { created_by: string }>('SELECT created_by FROM bills WHERE id=?').get(billId);
-    this.deductStock(consumptions, 'bill', billId, row!.created_by, null);
+    try {
+      const { billId } = e.payload;
+      if (this.timing() !== 'at_bill') return;
+      if (this.alreadyDeducted('bill', billId)) return;
+      const items = this.db.raw.prepare<[string], any>(`
+        SELECT menu_item_id AS menuItemId, NULL AS variantId, quantity FROM bill_items WHERE bill_id = ?
+      `).all(billId);
+      const consumptions = this.planDeduction(
+        items.map((i: any) => ({ menuItemId: i.menuItemId, variantId: null, quantity: i.quantity })),
+        this.defaultDeductionMode(),
+      );
+      const row = this.db.raw.prepare<[string], { created_by: string }>('SELECT created_by FROM bills WHERE id=?').get(billId);
+      this.deductStock(consumptions, 'bill', billId, row!.created_by, null);
+    } catch (err) {
+      this.logger.error(`Stock deduction failed for bill ${e.payload.billId}: ${(err as Error).message}`);
+    }
   }
 
   private onOrderItemCancelled(e: DomainEvent<OrderItemCancelledPayload>): void {
-    const { orderItemIds, orderId } = e.payload;
-    if (!orderItemIds?.length) return;
-    if (this.alreadyRestored('kot', orderId)) return;
-    const stmt = this.db.raw.prepare<any, any>(`
-      SELECT menu_item_id AS menuItemId, variant_id AS variantId, quantity FROM order_items WHERE id IN (${orderItemIds.map(() => '?').join(',')})
-    `);
-    const items = stmt.all.apply(stmt, orderItemIds);
-    const consumptions = this.planDeduction(
-      items.map((i: any) => ({ menuItemId: i.menuItemId, variantId: i.variantId, quantity: i.quantity })),
-      this.defaultDeductionMode(),
-    );
-    this.restoreStock(consumptions, 'kot', orderId, this.actorFor(orderId)!, false);
+    try {
+      const { orderItemIds, orderId } = e.payload;
+      if (!orderItemIds?.length) return;
+      if (this.alreadyRestored('kot', orderId)) return;
+      const stmt = this.db.raw.prepare<any, any>(`
+        SELECT menu_item_id AS menuItemId, variant_id AS variantId, quantity FROM order_items WHERE id IN (${orderItemIds.map(() => '?').join(',')})
+      `);
+      const items = stmt.all.apply(stmt, orderItemIds);
+      const consumptions = this.planDeduction(
+        items.map((i: any) => ({ menuItemId: i.menuItemId, variantId: i.variantId, quantity: i.quantity })),
+        this.defaultDeductionMode(),
+      );
+      this.restoreStock(consumptions, 'kot', orderId, this.actorFor(orderId)!, false);
+    } catch (err) {
+      this.logger.error(`Stock restore failed for order ${e.payload.orderId}: ${(err as Error).message}`);
+    }
   }
 
   private onBillVoided(e: { billId: string; reason?: string; voidedBy: string }): void {
-    const { billId } = e;
-    if (this.alreadyRestored('bill', billId)) return;
-    const items = this.db.raw.prepare<[string], any>(`
-      SELECT menu_item_id AS menuItemId, NULL AS variantId, quantity FROM bill_items WHERE bill_id = ?
-    `).all(billId);
-    const consumptions = this.planDeduction(
-      items.map((i: any) => ({ menuItemId: i.menuItemId, variantId: null, quantity: i.quantity })),
-      this.defaultDeductionMode(),
-    );
-    // a void writes the stock off (it is not returned to sellable stock)
-    this.restoreStock(consumptions, 'bill', billId, e.voidedBy, true);
+    try {
+      const { billId } = e;
+      if (this.alreadyRestored('bill', billId)) return;
+      const items = this.db.raw.prepare<[string], any>(`
+        SELECT menu_item_id AS menuItemId, NULL AS variantId, quantity FROM bill_items WHERE bill_id = ?
+      `).all(billId);
+      const consumptions = this.planDeduction(
+        items.map((i: any) => ({ menuItemId: i.menuItemId, variantId: null, quantity: i.quantity })),
+        this.defaultDeductionMode(),
+      );
+      // a void writes the stock off (it is not returned to sellable stock)
+      this.restoreStock(consumptions, 'bill', billId, e.voidedBy, true);
+    } catch (err) {
+      this.logger.error(`Stock write-off failed for bill ${e.billId}: ${(err as Error).message}`);
+    }
   }
 
   private onBillRefunded(e: DomainEvent<BillRefundedPayload>): void {
-    const { billId } = e.payload;
-    if (this.alreadyRestored('bill', billId)) return;
-    const items = this.db.raw.prepare<any, any>(`
-      SELECT menu_item_id AS menuItemId, NULL AS variantId, quantity FROM bill_items WHERE bill_id = ? AND menu_item_id IS NOT NULL
-    `).all(billId);
-    const consumptions = this.planDeduction(
-      items.map((i: any) => ({ menuItemId: i.menuItemId, variantId: null, quantity: i.quantity })),
-      this.defaultDeductionMode(),
-    );
-    // a refund returns the items to stock (a return movement, not wastage)
-    const row = this.db.raw.prepare<[string], { created_by: string }>('SELECT created_by FROM bills WHERE id=?').get(billId);
-    this.restoreStock(consumptions, 'bill', billId, row!.created_by, false);
+    try {
+      const { billId } = e.payload;
+      if (this.alreadyRestored('bill', billId)) return;
+      const items = this.db.raw.prepare<any, any>(`
+        SELECT menu_item_id AS menuItemId, NULL AS variantId, quantity FROM bill_items WHERE bill_id = ? AND menu_item_id IS NOT NULL
+      `).all(billId);
+      const consumptions = this.planDeduction(
+        items.map((i: any) => ({ menuItemId: i.menuItemId, variantId: null, quantity: i.quantity })),
+        this.defaultDeductionMode(),
+      );
+      // a refund returns the items to stock (a return movement, not wastage)
+      const row = this.db.raw.prepare<[string], { created_by: string }>('SELECT created_by FROM bills WHERE id=?').get(billId);
+      this.restoreStock(consumptions, 'bill', billId, row!.created_by, false);
+    } catch (err) {
+      this.logger.error(`Stock restore failed for bill refund ${e.payload.billId}: ${(err as Error).message}`);
+    }
   }
 
   /** Public read of inventory-related settings. */
