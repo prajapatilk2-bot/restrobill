@@ -823,3 +823,77 @@ export interface AttendanceAlert {
   resolved_by: UUID | null;
   deviceId: string;
 }
+
+// ─── Aggregator channels (Swiggy / Zomato) ──────────────────────────────────
+
+export type AggregatorChannelType = 'swiggy' | 'zomato';
+
+export type AggregatorOrderStatus =
+  | 'received'
+  | 'accepted'
+  | 'preparing'
+  | 'ready'
+  | 'out_for_delivery'
+  | 'delivered'
+  | 'cancelled';
+
+export type AggregatorEventType =
+  | 'order_received'
+  | 'order_acknowledged'
+  | 'order_cancelled'
+  | 'order_status_updated';
+
+export interface AggregatorChannel {
+  id: UUID;
+  channel: AggregatorChannelType;
+  name: string;
+  api_key: string;
+  api_secret: string;
+  webhook_url: string;
+  is_active: boolean;
+  direct_to_kitchen: boolean;
+  created_at: string;
+  updated_at: string;
+  deviceId: string;
+}
+
+export interface AggregatorOrderItem {
+  channel_item_id: string;
+  item_name: string;
+  quantity: number;
+  unit_price: number;  // paise
+  total_price: number;  // paise
+  cgst_rate: number;
+  sgst_rate: number;
+  instructions: string | null;
+}
+
+export interface AggregatorOrder {
+  id: UUID;
+  channel_order_id: string;
+  channel: AggregatorChannelType;
+  customer_name: string;
+  customer_mobile: string;
+  delivery_address: string;
+  delivery_person: string | null;
+  pickup_destination: string | null;
+  source: string;  // 'aggregator'
+  status: AggregatorOrderStatus;
+  assigned_kitchen_section: string | null;
+  total_amount: number;  // paise
+  channel_order_data: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  deviceId: string;
+}
+
+export interface IntegrationEvent {
+  id: UUID;
+  channel: AggregatorChannelType;
+  event_type: AggregatorEventType;
+  channel_order_id: string;
+  payload: Record<string, unknown>;
+  processed: boolean;
+  created_at: string;
+  deviceId: string;
+}

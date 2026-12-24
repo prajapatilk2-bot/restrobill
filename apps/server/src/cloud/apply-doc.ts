@@ -91,6 +91,10 @@ const BASE_SPECS: Record<SyncEntityType, EntitySpec> = {
   leave_type: { table: 'leave_types', idColumn: 'id' },
   manual_attendance: { table: 'manual_attendance', idColumn: 'id' },
   attendance_alert: { table: 'attendance_alerts', idColumn: 'id' },
+  // aggregator channels
+  aggregator_channel: { table: 'aggregator_channels', idColumn: 'id' },
+  aggregator_order: { table: 'aggregator_orders', idColumn: 'id' },
+  integration_event: { table: 'integration_events', idColumn: 'id' },
 };
 
 export const ENTITY_SPECS: Record<string, EntitySpec> = {

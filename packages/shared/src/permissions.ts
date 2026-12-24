@@ -67,6 +67,10 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   d('attendance.approve', 'Staff', 'Approve or refuse overtime and attendance changes'),
   d('attendance.report', 'Staff', 'See attendance and overtime reports'),
   d('attendance.alerts', 'Staff', 'See and respond to attendance alerts (outside radius)'),
+  // ── aggregator channels (Swiggy / Zomato) ──
+  d('aggregator.view', 'Staff', 'See aggregator orders and channel status'),
+  d('aggregator.edit', 'Staff', 'Add and edit aggregator channels and settings'),
+  d('aggregator.order_manage', 'Staff', 'Accept, reject and cancel aggregator orders'),
   // ── reports ──
   d('reports.dashboard', 'Reports', "See today's dashboard"),
   d('reports.cashflow', 'Reports', "See the day's money (cashflow)"),
@@ -242,6 +246,14 @@ export const LATER_ROLE_KEYS: readonly { id: string; roles: Record<string, Grant
     roles: {
       'role-manager': only('shifts.view', 'shifts.edit', 'attendance.view', 'attendance.edit', 'attendance.approve', 'attendance.report', 'attendance.alerts'),
       'role-cashier': only('attendance.view', 'attendance.alerts'),
+    },
+  },
+  {
+    id: 'phase7',
+    roles: {
+      'role-manager': only('aggregator.view', 'aggregator.edit', 'aggregator.order_manage'),
+      'role-cashier': only('aggregator.view'),
+      'role-kitchen': only('aggregator.view'),
     },
   },
 ];

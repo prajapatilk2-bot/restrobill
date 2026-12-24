@@ -23,6 +23,7 @@ import { StandbyModule } from './standby/standby.module';
 import { SystemModule } from './modules/system/system.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { AttendanceModule } from './modules/attendance/attendance.module';
+import { AggregatorModule } from './modules/aggregator/aggregator.module';
 
 @Module({
   imports: [
@@ -52,6 +53,7 @@ import { AttendanceModule } from './modules/attendance/attendance.module';
     StandbyModule,
     InventoryModule,
     AttendanceModule,
+    AggregatorModule,
   ],
 })
 export class AppModule {}
